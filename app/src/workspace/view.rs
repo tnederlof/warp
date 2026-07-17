@@ -11282,14 +11282,12 @@ impl Workspace {
 
         match index.cmp(&self.active_tab_index) {
             Ordering::Equal => {
-                // Horizontal tabs should activate the tab that was immediately to the
-                // right of the closed tab. After removal, that tab has the same index.
-                // If the closed tab was the last tab, fall back to the previous tab.
-                let active_index = if uses_vertical_tabs(ctx) {
-                    index.saturating_sub(1)
-                } else {
-                    index.min(self.tabs.len() - 1)
-                };
+                // Closing the active tab should activate its neighbor. For both
+                // horizontal and vertical layouts we activate the next tab
+                // (immediately to the right / below): after removal that tab has
+                // the same index. If the closed tab was the last one, fall back to
+                // the previous tab (to the left / above).
+                let active_index = index.min(self.tabs.len() - 1);
                 self.activate_tab_internal(active_index, ctx);
             }
             Ordering::Less => {

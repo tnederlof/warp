@@ -23,8 +23,8 @@ use warpui::elements::{
     CornerRadius, CrossAxisAlignment, Element, Empty, Fill as ElementFill, Flex, Hoverable,
     MainAxisAlignment, MainAxisSize, MouseStateHandle, OffsetPositioning, OffsetType, ParentAnchor,
     ParentElement, ParentOffsetBounds, PositionedElementOffsetBounds, PositioningAxis, Radius,
-    SavePosition, ScrollbarWidth, Stack, Text, XAxisAnchor, YAxisAnchor,
-    DEFAULT_UI_LINE_HEIGHT_RATIO,
+    SavePosition, ScrollbarWidth, SizeConstraintCondition, SizeConstraintSwitch, Stack, Text,
+    XAxisAnchor, YAxisAnchor, DEFAULT_UI_LINE_HEIGHT_RATIO,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::platform::{Cursor, LineStyle};
@@ -2219,6 +2219,7 @@ fn render_avatar_disc(
 }
 
 /// Pre-computed data for a single breadcrumb in the orchestration breadcrumb row.
+#[derive(Clone)]
 struct CrumbSpec {
     conversation_id: AIConversationId,
     label: String,
@@ -2336,82 +2337,134 @@ pub fn render_orchestration_breadcrumbs(
         is_active: true,
     };
 
-    let chevron_color = internal_colors::text_sub(theme, theme.background());
-    let chevron = ConstrainedBox::new(
-        Icon::ChevronRight
-            .to_warpui_icon(chevron_color.into())
-            .finish(),
-    )
-    .with_width(16.)
-    .with_height(16.)
-    .finish();
-
-    // The row uses `MainAxisSize::Min` so its intrinsic width is the sum
-    // of the crumbs (avatar + label per crumb plus spacing). Wrapping that
-    // row in a horizontal `NewScrollable` lets the user pan through the
-    // breadcrumbs whenever the title slot is too narrow to fit them —
-    // common when the orchestrator was opened in a split-off pane that's
-    // been resized down. With `MainAxisSize::Max` the row would always
-    // try to fill the title slot which makes the inner content unscrollable.
-    let mut row = Flex::row()
-        .with_main_axis_alignment(MainAxisAlignment::Start)
-        .with_cross_axis_alignment(CrossAxisAlignment::Center)
-        .with_main_axis_size(MainAxisSize::Min)
-        .with_spacing(4.);
-    let self_terminal_view_id = agent_view_controller.terminal_view_id();
-    row.add_child(render_crumb(
+    Some(render_breadcrumb_bar(
         parent_spec,
-        Some(parent_crumb_mouse_state),
-        self_terminal_view_id,
-        theme,
-        appearance,
-    ));
-    row.add_child(chevron);
-    row.add_child(render_crumb(
         child_spec,
-        None,
-        self_terminal_view_id,
+        parent_crumb_mouse_state,
+        horizontal_scroll_state,
+        agent_view_controller.terminal_view_id(),
         theme,
         appearance,
-    ));
+    ))
+}
 
-    let scrollable = NewScrollable::horizontal(
-        SingleAxisConfig::Clipped {
-            handle: horizontal_scroll_state,
-            child: row.finish(),
-        },
-        theme.nonactive_ui_detail().into(),
-        theme.active_ui_detail().into(),
-        ElementFill::None,
-    )
-    // Pass `true` for `overlaid_scrollbar` so the horizontal scrollbar
-    // paints on top of the row instead of stealing vertical space below
-    // it. Reserving space pushes the breadcrumbs upward (off-center)
-    // whenever the row overflows; overlaying keeps the row vertically
-    // centered in the title slot at the cost of the scrollbar briefly
-    // crossing through the bottom edge of the labels — which the user
-    // explicitly accepted as a fine trade-off. 4px matches the pill bar
-    // for a consistent hairline treatment across orchestration surfaces.
-    .with_horizontal_scrollbar(ScrollableAppearance::new(ScrollbarWidth::Custom(4.), true))
-    .with_propagate_mousewheel_if_not_handled(true)
-    .finish();
+/// Renders the parent → child orchestration breadcrumb bar and sizes it so it
+/// always resolves to finite dimensions, even when the parent imposes an
+/// unbounded (infinite) width.
+///
+/// The bar is the crumb row (`orchestrator → chevron → child`) wrapped in a
+/// horizontal clipped scrollable so the user can pan through it when the title
+/// slot is too narrow, then centered within the available width.
+///
+/// Centering is done with a `MainAxisSize::Max` row, which reports the full
+/// max-width it is given. When the header is laid out inside a floating pane
+/// drag preview the parent width is *unbounded*, so that row would report an
+/// infinite width and emit NaN/infinite paint rects that panic during scene
+/// validation. To keep the drag preview finite we switch on the incoming
+/// constraint: with a finite width we keep the centered (`Max`) layout, and
+/// with an unbounded width we fall back to the crumbs' intrinsic (`Min`)
+/// width. This mirrors the `is_pane_dragging` guard the title row already
+/// applies in `render_three_column_header`, and keeps the change confined to
+/// sizing rather than the crumb content itself.
+fn render_breadcrumb_bar(
+    parent_spec: CrumbSpec,
+    child_spec: CrumbSpec,
+    parent_crumb_mouse_state: MouseStateHandle,
+    horizontal_scroll_state: ClippedScrollStateHandle,
+    self_terminal_view_id: EntityId,
+    theme: &WarpTheme,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    // Builds the scrollable crumb row centered with `centering_axis_size`. It
+    // is invoked once per `SizeConstraintSwitch` branch, so the crumb specs and
+    // shared handles are cloned per call — the content is identical across
+    // branches; only the outer sizing differs.
+    let build_bar = |centering_axis_size: MainAxisSize| -> Box<dyn Element> {
+        let chevron_color = internal_colors::text_sub(theme, theme.background());
+        let chevron = ConstrainedBox::new(
+            Icon::ChevronRight
+                .to_warpui_icon(chevron_color.into())
+                .finish(),
+        )
+        .with_width(16.)
+        .with_height(16.)
+        .finish();
 
-    // Center breadcrumbs while they fit; when they overflow, use the full
-    // width so horizontal scrolling still works. Wrap in a `Container`
-    // with a touch of left padding so the leading parent crumb doesn't
-    // sit flush against the pane edge.
-    Some(
+        // The row uses `MainAxisSize::Min` so its intrinsic width is the sum
+        // of the crumbs (avatar + label per crumb plus spacing). Wrapping that
+        // row in a horizontal `NewScrollable` lets the user pan through the
+        // breadcrumbs whenever the title slot is too narrow to fit them —
+        // common when the orchestrator was opened in a split-off pane that's
+        // been resized down.
+        let mut row = Flex::row()
+            .with_main_axis_alignment(MainAxisAlignment::Start)
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_main_axis_size(MainAxisSize::Min)
+            .with_spacing(4.);
+        row.add_child(render_crumb(
+            parent_spec.clone(),
+            Some(parent_crumb_mouse_state.clone()),
+            self_terminal_view_id,
+            theme,
+            appearance,
+        ));
+        row.add_child(chevron);
+        row.add_child(render_crumb(
+            child_spec.clone(),
+            None,
+            self_terminal_view_id,
+            theme,
+            appearance,
+        ));
+
+        let scrollable = NewScrollable::horizontal(
+            SingleAxisConfig::Clipped {
+                handle: horizontal_scroll_state.clone(),
+                child: row.finish(),
+            },
+            theme.nonactive_ui_detail().into(),
+            theme.active_ui_detail().into(),
+            ElementFill::None,
+        )
+        // Pass `true` for `overlaid_scrollbar` so the horizontal scrollbar
+        // paints on top of the row instead of stealing vertical space below
+        // it. Reserving space pushes the breadcrumbs upward (off-center)
+        // whenever the row overflows; overlaying keeps the row vertically
+        // centered in the title slot at the cost of the scrollbar briefly
+        // crossing through the bottom edge of the labels — which the user
+        // explicitly accepted as a fine trade-off. 4px matches the pill bar
+        // for a consistent hairline treatment across orchestration surfaces.
+        .with_horizontal_scrollbar(ScrollableAppearance::new(ScrollbarWidth::Custom(4.), true))
+        .with_propagate_mousewheel_if_not_handled(true)
+        .finish();
+
+        // Center breadcrumbs while they fit; when they overflow, use the full
+        // width so horizontal scrolling still works. Wrap in a `Container`
+        // with a touch of left padding so the leading parent crumb doesn't
+        // sit flush against the pane edge.
         Container::new(
             Flex::row()
-                .with_main_axis_size(MainAxisSize::Max)
+                .with_main_axis_size(centering_axis_size)
                 .with_main_axis_alignment(MainAxisAlignment::Center)
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
                 .with_child(scrollable)
                 .finish(),
         )
         .with_padding_left(4.)
-        .finish(),
+        .finish()
+    };
+
+    // Default (unbounded width): collapse to the crumbs' intrinsic width so a
+    // floating drag preview stays finite. When the width is finite, keep the
+    // centered layout that fills the title slot.
+    SizeConstraintSwitch::new(
+        build_bar(MainAxisSize::Min),
+        vec![(
+            SizeConstraintCondition::WidthLessThan(f32::INFINITY),
+            build_bar(MainAxisSize::Max),
+        )],
     )
+    .finish()
 }
 
 fn render_crumb(

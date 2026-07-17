@@ -361,6 +361,53 @@ pub fn test_command_grid_bold() {
     assert_eq!("command", block.contents_to_string());
 }
 
+#[test]
+fn test_command_and_output_to_string_includes_custom_prompts() {
+    let mut block = TestBlockBuilder::new().with_honor_ps1(true).build();
+    block.precmd(PrecmdValue {
+        ps1: Some(hex::encode("custom> ")),
+        rprompt: Some(hex::encode("right prompt")),
+        honor_ps1: Some(true),
+        ..Default::default()
+    });
+    block.start();
+    for c in "ls".chars() {
+        block.input(c);
+    }
+    block.preexec(Default::default());
+    for c in "file".chars() {
+        block.input(c);
+    }
+    block.finish(0);
+
+    assert_eq!(
+        block.command_and_output_to_string(),
+        "custom> ls\nright prompt\nfile"
+    );
+}
+
+#[test]
+fn test_command_and_output_to_string_omits_custom_prompts_when_using_warp_prompt() {
+    let mut block = TestBlockBuilder::new().build();
+    block.precmd(PrecmdValue {
+        ps1: Some(hex::encode("custom> ")),
+        rprompt: Some(hex::encode("right prompt")),
+        honor_ps1: Some(false),
+        ..Default::default()
+    });
+    block.start();
+    for c in "ls".chars() {
+        block.input(c);
+    }
+    block.preexec(Default::default());
+    for c in "file".chars() {
+        block.input(c);
+    }
+    block.finish(0);
+
+    assert_eq!(block.command_and_output_to_string(), "ls\nfile");
+}
+
 // Tests that the command grid text is still bolded after RESET attribute.
 #[test]
 pub fn test_command_grid_bold_after_reset() {

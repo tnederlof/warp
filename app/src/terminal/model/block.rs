@@ -2185,6 +2185,19 @@ impl Block {
         self.header_grid.command_to_string()
     }
 
+    /// Returns the text displayed for this block's command and output.
+    ///
+    /// When honoring a custom shell prompt, the prompt grids are part of the displayed block and
+    /// must be interleaved with the command and output. Warp's prompt is rendered separately from
+    /// the terminal grids, so it is intentionally omitted.
+    pub fn command_and_output_to_string(&self) -> String {
+        if self.honor_ps1() && (!self.is_prompt_empty() || !self.rprompt_grid().is_empty()) {
+            self.bounds_to_string(self.start_point(), self.end_point())
+        } else {
+            format!("{}\n{}", self.command_to_string(), self.output_to_string())
+        }
+    }
+
     /// Returns the top-level command executed in this block.
     /// Aliases are also resolved.
     ///

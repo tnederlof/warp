@@ -332,7 +332,7 @@ fn test_results_with_mixed_tiers_scores_and_sources_sort_consistently() {
 }
 
 #[test]
-fn test_initial_results_timeout_and_appends_late_async_results_without_reordering() {
+fn test_initial_results_timeout_keeps_late_async_results_at_low_priority() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);
         let mixer = app.add_model(|_| SearchMixer::<TestAction>::new());
@@ -340,7 +340,7 @@ fn test_initial_results_timeout_and_appends_late_async_results_without_reorderin
             mixer.add_sync_source(
                 StaticSyncSource {
                     result: TestSearchItem {
-                        id: "sync".to_string(),
+                        id: "command_history".to_string(),
                         priority_tier: 0,
                         score: 10.0,
                         dedup_key: None,
@@ -352,7 +352,25 @@ fn test_initial_results_timeout_and_appends_late_async_results_without_reorderin
                 DelayedAsyncSource {
                     delay: Duration::from_millis(700),
                     result: TestSearchItem {
-                        id: "late_async".to_string(),
+                        id: "late_async_high_score".to_string(),
+                        priority_tier: 0,
+                        score: 100.0,
+                        dedup_key: None,
+                    },
+                },
+                [QueryFilter::Actions],
+                AddAsyncSourceOptions {
+                    debounce_interval: None,
+                    run_in_zero_state: false,
+                    run_when_unfiltered: false,
+                },
+                ctx,
+            );
+            mixer.add_async_source(
+                DelayedAsyncSource {
+                    delay: Duration::from_millis(900),
+                    result: TestSearchItem {
+                        id: "late_async_low_score".to_string(),
                         priority_tier: 0,
                         score: 0.0,
                         dedup_key: None,
@@ -403,12 +421,12 @@ fn test_initial_results_timeout_and_appends_late_async_results_without_reorderin
                     .iter()
                     .map(|result| result.accept_result().id)
                     .collect::<Vec<_>>(),
-                vec!["sync"]
+                vec!["command_history"]
             );
         });
 
-        // When the async source finishes later, its results are appended to the end without
-        // reordering the already-visible sync results.
+        // When the first async source finishes later, its high-scoring result stays at the
+        // low-priority edge instead of displacing the already-visible command-history result.
         Timer::after(Duration::from_millis(200)).await;
 
         app.read(|app| {
@@ -420,7 +438,28 @@ fn test_initial_results_timeout_and_appends_late_async_results_without_reorderin
                     .iter()
                     .map(|result| result.accept_result().id)
                     .collect::<Vec<_>>(),
-                vec!["sync", "late_async"]
+                vec!["late_async_high_score", "command_history"]
+            );
+        });
+
+        // Later completions remain at the low-priority edge and are ordered normally with the
+        // other late results, without changing the initial result's position.
+        Timer::after(Duration::from_millis(200)).await;
+
+        app.read(|app| {
+            let mixer = mixer.as_ref(app);
+            assert!(!mixer.is_loading());
+            assert_eq!(
+                mixer
+                    .results()
+                    .iter()
+                    .map(|result| result.accept_result().id)
+                    .collect::<Vec<_>>(),
+                vec![
+                    "late_async_low_score",
+                    "late_async_high_score",
+                    "command_history"
+                ]
             );
         });
     });

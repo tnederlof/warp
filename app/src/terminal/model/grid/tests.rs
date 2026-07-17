@@ -5,8 +5,9 @@ use warp_terminal::model::grid::cell;
 
 use super::*;
 use crate::features::FeatureFlag;
-use crate::terminal::model::ansi::Handler;
+use crate::terminal::model::ansi::{Color, Handler};
 use crate::terminal::model::cell::{Cell, Flags};
+use crate::terminal::model::grid::row::Row;
 use crate::terminal::model::grid::Dimensions;
 use crate::terminal::model::index::{Point, VisiblePoint, VisibleRow};
 use crate::terminal::model::secrets::ObfuscateSecrets;
@@ -1232,6 +1233,128 @@ fn test_empty_row_with_leading_wide_char_spacer_resize_panic() {
     // a panic where we failed to compute the content offset for the cursor, as flat
     // storage would have one too few rows, and the cursor position would be out of bounds.
     grid.resize(SizeInfo::new_without_font_metrics(2, 4));
+}
+
+/// Builds a wide-char cell (`WIDE_CHAR` flag) with a distinctive background so
+/// tests can confirm background styling is preserved through a resize.
+fn wide_char_cell(c: char, bg: Color) -> Cell {
+    let mut cell = cell(c);
+    cell.flags.insert(Flags::WIDE_CHAR);
+    cell.bg = bg;
+    cell
+}
+
+/// Builds the trailing spacer half of a wide char (`WIDE_CHAR_SPACER` flag).
+fn wide_char_spacer_cell(bg: Color) -> Cell {
+    let mut cell = Cell::default();
+    cell.flags.insert(Flags::WIDE_CHAR_SPACER);
+    cell.bg = bg;
+    cell
+}
+
+/// Asserts every `WIDE_CHAR` in the row is followed by a `WIDE_CHAR_SPACER` and
+/// vice versa, i.e. no half of a wide-char pair was left orphaned.
+fn assert_no_orphaned_wide_chars(row: &Row) {
+    let len = row.len();
+    for col in 0..len {
+        if row[col].flags.contains(Flags::WIDE_CHAR) {
+            assert!(
+                col + 1 < len && row[col + 1].flags.contains(Flags::WIDE_CHAR_SPACER),
+                "Orphaned WIDE_CHAR at column {col}: next cell is not a WIDE_CHAR_SPACER."
+            );
+        }
+        if row[col].flags.contains(Flags::WIDE_CHAR_SPACER) {
+            assert!(
+                col > 0 && row[col - 1].flags.contains(Flags::WIDE_CHAR),
+                "Orphaned WIDE_CHAR_SPACER at column {col}: previous cell is not a WIDE_CHAR."
+            );
+        }
+    }
+}
+
+/// A no-reflow column shrink that truncates the spacer half of a wide char must
+/// not retain the orphaned leading wide-char cell at the new right boundary.
+#[test]
+fn shrink_no_reflow_clears_split_wide_char() {
+    // Single row (width 4) with a wide char spanning cols 1-2:
+    //   [ a | W | S | b ]   (W = WIDE_CHAR, S = WIDE_CHAR_SPACER)
+    let mut grid = GridStorage::new(1, 4, 0, ObfuscateSecrets::No);
+
+    let wide_bg = Color::Indexed(4);
+    grid[0][0] = cell('a');
+    grid[0][1] = wide_char_cell('W', wide_bg);
+    grid[0][2] = wide_char_spacer_cell(wide_bg);
+    grid[0][3] = cell('b');
+
+    // Shrink to 2 columns without reflow. This truncates the spacer at col 2,
+    // splitting the wide-char pair and (before the fix) leaving an orphaned
+    // WIDE_CHAR at col 1.
+    grid.resize(false, 1, 2, false);
+
+    let row = &grid[0];
+    assert_eq!(row.len(), 2);
+
+    // The unaffected leading cell is preserved untouched.
+    assert_eq!(row[0], cell('a'));
+
+    // The orphaned wide char is cleared, but its background is preserved.
+    assert!(!row[1].flags.contains(Flags::WIDE_CHAR));
+    assert_eq!(row[1].c, cell::DEFAULT_CHAR);
+    assert_eq!(row[1].bg, wide_bg);
+
+    assert_no_orphaned_wide_chars(row);
+
+    // A subsequent resize and row iteration must not panic on the now-valid row.
+    grid.resize(false, 1, 4, false);
+    let row = &grid[0];
+    assert_eq!(row.len(), 4);
+    for col in 0..row.len() {
+        let _ = row[col].flags;
+    }
+    assert_no_orphaned_wide_chars(row);
+}
+
+/// The corresponding reflow case must keep the existing behavior of wrapping the
+/// complete wide character to the next line rather than clearing it.
+#[test]
+fn shrink_reflow_wraps_split_wide_char() {
+    // Two rows (width 4). Row 0 holds a wide char spanning cols 1-2:
+    //   [ a | W | S | b ]   (W = WIDE_CHAR, S = WIDE_CHAR_SPACER)
+    let mut grid = GridStorage::new(2, 4, 10, ObfuscateSecrets::No);
+
+    let wide_bg = Color::Indexed(4);
+    grid[0][0] = cell('a');
+    grid[0][1] = wide_char_cell('W', wide_bg);
+    grid[0][2] = wide_char_spacer_cell(wide_bg);
+    grid[0][3] = cell('b');
+
+    // Shrink to 2 columns with reflow enabled.
+    grid.resize(true, 2, 2, false);
+
+    // The wide char must survive somewhere in the grid as a complete pair, and
+    // no row may contain an orphaned half. Row iteration must not panic.
+    let mut found_wide_char = false;
+    for r in 0..grid.total_rows() {
+        let row = &grid[r];
+        assert_no_orphaned_wide_chars(row);
+        for col in 0..row.len() {
+            if row[col].c == 'W' && row[col].flags.contains(Flags::WIDE_CHAR) {
+                found_wide_char = true;
+                // Its background styling is preserved through the reflow.
+                assert_eq!(row[col].bg, wide_bg);
+            }
+        }
+    }
+    assert!(
+        found_wide_char,
+        "Reflow should preserve the complete wide character, not clear it."
+    );
+
+    // A subsequent resize must not panic.
+    grid.resize(true, 2, 4, false);
+    for r in 0..grid.total_rows() {
+        assert_no_orphaned_wide_chars(&grid[r]);
+    }
 }
 
 fn cell(c: char) -> Cell {

@@ -100,12 +100,18 @@ impl Index {
         let mut index = Self::new(columns, Some(old_index.len()));
         // Update the content length to be the start offset of the first row,
         // to ensure we properly handle resizing after truncation.
+        //
+        // If the old index is empty (e.g. after a clear), there is no first
+        // row to key off of, so fall back to the old index's content length.
+        // This preserves the absolute content offset that was retained across
+        // any prior front-truncation, ensuring that subsequent pushes and row
+        // iteration don't underflow against content whose offsets never got
+        // re-zeroed.
         index.content_len = old_index
             .rows
             .front()
-            .map(|entry| entry.content_offset)
-            .unwrap_or_default()
-            .as_usize();
+            .map(|entry| entry.content_offset.as_usize())
+            .unwrap_or(old_index.content_len);
 
         let mut entry_builder = EntryBuilder::new();
 

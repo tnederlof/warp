@@ -251,3 +251,83 @@ fn test_clear_after_truncate_front() {
         '2'
     );
 }
+
+/// Regression test: rebuilding an empty index (e.g. via a resize) after rows
+/// were truncated from the front must preserve the absolute content offset.
+///
+/// Content offsets are never re-zeroed when rows are dropped from the front, so
+/// if a resize on an empty index resets the offset back to zero, a subsequent
+/// push records rows at offset zero while the underlying content still lives at
+/// the (nonzero) preserved offset.  Iterating those rows would then underflow
+/// and panic.
+#[test]
+fn test_resize_empty_after_truncate_front_preserves_offset() {
+    let num_cols = 20;
+    let rows = "abcd\n789\n1 overflow\n2 overflow\n".to_rows(num_cols);
+
+    let mut storage = FlatStorage::new(num_cols, Some(2), None);
+    storage.push_rows(&rows);
+
+    // We pushed 4 rows with a limit of 2, so 2 rows should be truncated from
+    // the front, advancing the absolute content offset past zero.
+    assert_eq!(storage.total_rows(), 2);
+    assert_eq!(storage.num_truncated_rows(), 2);
+
+    // Clearing empties the index while retaining the truncation count (and the
+    // preserved absolute content offset).
+    storage.clear();
+    assert_eq!(storage.total_rows(), 0);
+    assert_eq!(storage.num_truncated_rows(), 2);
+
+    // Resizing rebuilds the (now empty) index.  This must not discard the
+    // preserved content offset.
+    storage.set_columns(10);
+
+    // Pushing and iterating rows after the resize must not underflow or panic.
+    storage.push_rows(&rows);
+    assert_eq!(storage.total_rows(), 2);
+    let iterated = storage.rows_from(0).collect_vec();
+    assert_eq!(iterated.len(), 2);
+    assert_eq!(iterated[0][0].c, '1');
+    assert_eq!(iterated[1][0].c, '2');
+
+    // A further resize, push, and iteration must remain sound as well.
+    storage.set_columns(15);
+    storage.push_rows(&rows);
+    assert_eq!(storage.total_rows(), 2);
+    let iterated = storage.rows_from(0).collect_vec();
+    assert_eq!(iterated.len(), 2);
+    assert_eq!(iterated[0][0].c, '1');
+    assert_eq!(iterated[1][0].c, '2');
+}
+
+/// Nonempty control: resizing a nonempty index after a front-truncation must
+/// retain its existing offset and row behavior (no regression from the
+/// empty-index offset fix above).
+#[test]
+fn test_resize_nonempty_after_truncate_front_preserves_rows() {
+    let num_cols = 20;
+    let rows = "abcd\n789\n1 overflow\n2 overflow\n".to_rows(num_cols);
+
+    let mut storage = FlatStorage::new(num_cols, Some(2), None);
+    storage.push_rows(&rows);
+
+    assert_eq!(storage.total_rows(), 2);
+    assert_eq!(storage.num_truncated_rows(), 2);
+
+    // Resize without clearing: the two remaining rows should survive the
+    // rebuild unchanged.
+    storage.set_columns(10);
+    let iterated = storage.rows_from(0).collect_vec();
+    assert_eq!(iterated.len(), 2);
+    assert_eq!(iterated[0][0].c, '1');
+    assert_eq!(iterated[1][0].c, '2');
+
+    // Pushing after the resize should continue to work and iterate soundly.
+    storage.push_rows(&rows);
+    assert_eq!(storage.total_rows(), 2);
+    let iterated = storage.rows_from(0).collect_vec();
+    assert_eq!(iterated.len(), 2);
+    assert_eq!(iterated[0][0].c, '1');
+    assert_eq!(iterated[1][0].c, '2');
+}

@@ -659,11 +659,117 @@ fn test_resolve_asset_source_relative_to_directory_uses_base_directory() {
         resolve_asset_source_relative_to_directory("diagram.png", Some(Path::new("/tmp/session")));
 
     match asset_source {
-        AssetSource::LocalFile { path } => {
+        AssetSource::LocalFile { path, .. } => {
             assert_eq!(Path::new(&path), Path::new("/tmp/session/diagram.png"));
         }
         source => panic!("expected local file asset source, got {source:?}"),
     }
+}
+
+/// Creates a unique, empty temporary directory for a test and returns its path.
+/// The directory is not automatically cleaned up; tests that use it should
+/// remove it when finished.
+#[cfg(not(target_arch = "wasm32"))]
+fn unique_test_dir(label: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "warp_edit_image_test_{}_{}_{}",
+        label,
+        std::process::id(),
+        unique
+    ));
+    std::fs::create_dir_all(&dir).expect("should create temp dir");
+    dir
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local_file_identity(source: &AssetSource) -> (String, Option<String>) {
+    match source {
+        AssetSource::LocalFile {
+            path,
+            content_version,
+        } => (path.clone(), content_version.clone()),
+        source => panic!("expected local file asset source, got {source:?}"),
+    }
+}
+
+/// Replacing a relative local image at the same path must produce a fresh cache
+/// identity so the stale, previously cached image is no longer reused.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn test_resolve_relative_local_image_refreshes_when_file_changes() {
+    let dir = unique_test_dir("relative");
+    let image_path = dir.join("image.png");
+    std::fs::write(&image_path, b"original").expect("should write original image");
+
+    let before = resolve_asset_source_relative_to_directory("image.png", Some(&dir));
+
+    // Replace the file with differently-sized content at the same path.
+    std::fs::write(&image_path, b"replaced-with-longer-content").expect("should overwrite image");
+
+    let after = resolve_asset_source_relative_to_directory("image.png", Some(&dir));
+
+    let (before_path, before_version) = local_file_identity(&before);
+    let (after_path, after_version) = local_file_identity(&after);
+
+    // The resolved path is stable, but the cache identity is not: the content
+    // discriminator changes, so the caches treat the new content as distinct.
+    assert_eq!(before_path, after_path);
+    assert!(before_version.is_some());
+    assert!(after_version.is_some());
+    assert_ne!(before_version, after_version);
+    assert_ne!(before, after);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The same refresh behavior must hold for absolute local image paths.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn test_resolve_absolute_local_image_refreshes_when_file_changes() {
+    let dir = unique_test_dir("absolute");
+    let image_path = dir.join("image.png");
+    std::fs::write(&image_path, b"original").expect("should write original image");
+
+    let absolute = image_path.to_str().expect("temp path should be utf-8");
+    assert!(absolute.starts_with('/'));
+
+    let before = resolve_asset_source_relative_to_directory(absolute, None);
+
+    std::fs::write(&image_path, b"replaced-with-longer-content").expect("should overwrite image");
+
+    let after = resolve_asset_source_relative_to_directory(absolute, None);
+
+    let (before_path, before_version) = local_file_identity(&before);
+    let (after_path, after_version) = local_file_identity(&after);
+
+    assert_eq!(before_path, after_path);
+    assert!(before_version.is_some());
+    assert!(after_version.is_some());
+    assert_ne!(before_version, after_version);
+    assert_ne!(before, after);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Re-rendering an unchanged local image must keep a stable cache identity so
+/// the cached image continues to be reused.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn test_resolve_unchanged_local_image_keeps_stable_identity() {
+    let dir = unique_test_dir("unchanged");
+    let image_path = dir.join("image.png");
+    std::fs::write(&image_path, b"stable-contents").expect("should write image");
+
+    let first = resolve_asset_source_relative_to_directory("image.png", Some(&dir));
+    let second = resolve_asset_source_relative_to_directory("image.png", Some(&dir));
+
+    assert_eq!(first, second);
+
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

@@ -178,14 +178,14 @@ fn test_deserialize_image() {
     assert_eq!(image.opacity, 60);
     assert_eq!(
         image.source,
-        AssetSource::LocalFile {
-            path: home_dir()
+        AssetSource::local_file(
+            home_dir()
                 .unwrap()
                 .join("warp.jpg")
                 .to_str()
                 .unwrap_or_default()
                 .to_owned()
-        }
+        )
     );
 
     // Absolute paths should be unchanged.
@@ -197,9 +197,7 @@ fn test_deserialize_image() {
     assert_eq!(image.opacity, 60);
     assert_eq!(
         image.source,
-        AssetSource::LocalFile {
-            path: "/warp.jpg".to_owned()
-        }
+        AssetSource::local_file("/warp.jpg".to_owned())
     );
 
     // Relative paths should expand to include the theme dir.
@@ -211,13 +209,13 @@ fn test_deserialize_image() {
     assert_eq!(image.opacity, 60);
     assert_eq!(
         image.source,
-        AssetSource::LocalFile {
-            path: themes_dir()
+        AssetSource::local_file(
+            themes_dir()
                 .join("warp.jpg")
                 .to_str()
                 .unwrap_or_default()
                 .to_owned()
-        }
+        )
     );
 
     // No opacity should become the default

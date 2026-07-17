@@ -85,9 +85,30 @@ pub enum AssetSource {
         path: &'static str,
     },
     /// Accessible in the user's local filesystem at the provided path.
-    LocalFile { path: String },
+    LocalFile {
+        path: String,
+        /// An optional content discriminator that participates in the cache
+        /// identity alongside `path`. When a local file is replaced or modified
+        /// at the same path, callers can set this to a value derived from the
+        /// file's metadata (e.g. modified time + size) so the asset and image
+        /// caches treat the new content as a distinct entry instead of serving
+        /// the previously cached bytes. `None` preserves the historical
+        /// path-only cache identity for unchanged content.
+        content_version: Option<String>,
+    },
     /// Image loaded directly with bytes
     Raw { id: String },
+}
+
+impl AssetSource {
+    /// Convenience constructor for a local file with no content discriminator,
+    /// preserving path-only cache identity.
+    pub fn local_file(path: impl Into<String>) -> Self {
+        AssetSource::LocalFile {
+            path: path.into(),
+            content_version: None,
+        }
+    }
 }
 
 /// The public representation of an asset's current state (i.e., in-memory availability).
@@ -321,7 +342,7 @@ impl AssetCache {
                     };
                     assets.insert(key.clone(), asset_state);
                 }
-                AssetSource::LocalFile { path } => {
+                AssetSource::LocalFile { path, .. } => {
                     assets.insert(key.clone(), AssetStateInternal::loading());
                     self.load_asynchronously::<T>(
                         source.clone(),

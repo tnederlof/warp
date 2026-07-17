@@ -450,9 +450,7 @@ fn in_memory_theme_generation_test() {
             Some(Details::Darker),
             dark_mode_colors(),
             Some(Image {
-                source: AssetSource::LocalFile {
-                    path: mountains_bg_path_string.clone()
-                },
+                source: AssetSource::local_file(mountains_bg_path_string.clone()),
                 opacity: 30,
             }),
             Some("mountains".to_string()),
@@ -474,9 +472,7 @@ fn in_memory_theme_generation_test() {
             Some(Details::Lighter),
             light_mode_colors(),
             Some(Image {
-                source: AssetSource::LocalFile {
-                    path: mountains_bg_path_string
-                },
+                source: AssetSource::local_file(mountains_bg_path_string),
                 opacity: 30,
             }),
             Some("mountains".to_string()),

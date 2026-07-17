@@ -467,6 +467,45 @@ fn test_meta_keystroke_to_escape_sequence() {
 }
 
 #[test]
+fn test_backspace_keystroke_to_escape_sequence() {
+    fn metaify(keystroke: &str) -> String {
+        if OperatingSystem::get().is_mac() {
+            format!("meta-{keystroke}")
+        } else {
+            format!("alt-{keystroke}")
+        }
+    }
+
+    let terminal_model_mock = TerminalModelMock::new();
+
+    // Plain Backspace and Shift-only Backspace must both emit the normal DEL byte, regardless of
+    // platform, rather than being encoded as Ctrl-H (BS, 0x08).
+    let del_test_cases: &[(Keystroke, Vec<u8>)] = &[
+        (Keystroke::parse("backspace").unwrap(), vec![C0::DEL]),
+        (Keystroke::parse("shift-backspace").unwrap(), vec![C0::DEL]),
+    ];
+    validate_keystroke_test_cases(del_test_cases, &terminal_model_mock);
+
+    // Alt-/Meta-modified Backspace retains its modifier-specific handling: ESC prefix + DEL.
+    let meta_test_cases: &[(Keystroke, Vec<u8>)] = &[(
+        Keystroke::parse(metaify("backspace")).unwrap(),
+        vec![C0::ESC, C0::DEL],
+    )];
+    validate_keystroke_test_cases(meta_test_cases, &terminal_model_mock);
+
+    // Ctrl-modified Backspace is not claimed by the Backspace encoder and keeps its existing
+    // (unhandled, legacy) behavior of yielding no escape sequence.
+    let ctrl_backspace = Keystroke::parse("ctrl-backspace").unwrap();
+    let ctrl_result = KeystrokeWithDetails {
+        keystroke: &ctrl_backspace,
+        key_without_modifiers: None,
+        chars: None,
+    }
+    .to_escape_sequence(&terminal_model_mock);
+    assert_eq!(ctrl_result, None);
+}
+
+#[test]
 fn test_unmatched_keystroke_does_not_yield_escape_sequence() {
     let test_cases: &[Keystroke] = &[
         Keystroke::parse("a").unwrap(),

@@ -243,7 +243,8 @@ impl<T: ModeProvider> ToEscapeSequence<T> for KeystrokeWithDetails<'_> {
         // NOTE: Order matters! We assume all fn keystrokes have been handled by the
         // time we reach meta_keystroke_to_escape_sequence.
         let keystroke = self.keystroke;
-        fn_keystroke_to_escape_sequence(keystroke, mode_provider)
+        backspace_keystroke_to_escape_sequence(keystroke, mode_provider)
+            .or_else(|| fn_keystroke_to_escape_sequence(keystroke, mode_provider))
             .or_else(|| keystroke_to_c0_control_code(keystroke, mode_provider))
             .or_else(|| cursor_movement_keystroke_to_escape_sequence(keystroke, mode_provider))
             .or_else(|| meta_keystroke_to_escape_sequence(keystroke, mode_provider))
@@ -456,6 +457,33 @@ fn fn_keystroke_with_modifier_to_escape_sequence(key: &str, modifier_byte: u8) -
         "f20" => Some([C1::CSI, format!("34;{}~", modifier_byte as char).as_bytes()].concat()),
         _ => None,
     }
+}
+
+/// Returns the escape sequence for a Backspace keystroke that has no modifier or only Shift.
+///
+/// Plain Backspace and Shift-only Backspace both emit the normal DEL byte (0x7f). Without this
+/// explicit handling the keystroke would fall through to the OS-provided characters, which on some
+/// platforms encodes Shift-Backspace as Ctrl-H (BS, 0x08). That causes shells and terminal
+/// applications to delete a whole word rather than a single character.
+///
+/// Backspace combined with Ctrl, Alt, Meta, or Command is intentionally left to the other encoders
+/// (e.g. `meta_keystroke_to_escape_sequence`) so those modifier-specific sequences are preserved,
+/// so this returns None for those cases.
+fn backspace_keystroke_to_escape_sequence(
+    keystroke: &Keystroke,
+    _mode_provider: &impl ModeProvider,
+) -> Option<Vec<u8>> {
+    if keystroke.key != "backspace" {
+        return None;
+    }
+
+    // Only handle plain Backspace and Shift-only Backspace here; defer any other modifier
+    // combination to the existing modifier-specific handling.
+    if keystroke.ctrl || keystroke.alt || keystroke.meta || keystroke.cmd {
+        return None;
+    }
+
+    Some(vec![C0::DEL])
 }
 
 /// Returns the C0 control code for the given keystroke.

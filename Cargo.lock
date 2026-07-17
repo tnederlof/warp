@@ -14874,6 +14874,7 @@ dependencies = [
  "serde_yaml 0.8.26",
  "string-offset",
  "sum_tree",
+ "tempfile",
  "thiserror 2.0.17",
  "urlocator",
  "vec1",

@@ -10,6 +10,7 @@ use warpui::color::ColorU;
 use super::*;
 use crate::terminal::model::ansi::InputBufferValue;
 use crate::terminal::model::index::VisibleRow;
+use crate::terminal::model::iterm_image::ITermImageMetadata;
 use crate::terminal::model::selection::ScrollDelta;
 use crate::terminal::model::session::SessionId;
 
@@ -26,6 +27,9 @@ struct MockHandler {
     d_proto_hooks: Vec<DProtoHook>,
     pluggable_notifications: Vec<(Option<String>, String)>,
     cwd_updates: Vec<String>,
+    iterm_image_starts: usize,
+    iterm_image_ends: usize,
+    iterm_image_data: Vec<Vec<u8>>,
 }
 
 impl Handler for MockHandler {
@@ -228,6 +232,18 @@ impl Handler for MockHandler {
         self.pluggable_notifications.push((title, body));
     }
 
+    fn start_iterm_image_receiving(&mut self, _metadata: ITermImageMetadata) {
+        self.iterm_image_starts += 1;
+    }
+
+    fn end_iterm_image_receiving(&mut self) {
+        self.iterm_image_ends += 1;
+    }
+
+    fn on_iterm_image_data_received(&mut self, image_data: &[u8]) {
+        self.iterm_image_data.push(image_data.to_vec());
+    }
+
     fn set_current_working_directory(&mut self, path: String) {
         self.cwd_updates.push(path);
     }
@@ -256,6 +272,9 @@ impl Default for MockHandler {
             d_proto_hooks: Vec::new(),
             pluggable_notifications: Vec::new(),
             cwd_updates: Vec::new(),
+            iterm_image_starts: 0,
+            iterm_image_ends: 0,
+            iterm_image_data: Vec::new(),
         }
     }
 }
@@ -887,6 +906,40 @@ fn parse_osc777_missing_parts_ignored() {
     let (_, handler) = parse_bytes(bytes);
 
     assert_eq!(handler.pluggable_notifications.len(), 0);
+}
+
+#[test]
+fn parse_osc1337_missing_parameter_bel_terminated_ignored() {
+    // An incomplete OSC 1337 sequence without the required second parameter
+    // must be treated as unhandled and must not panic.
+    let bytes: &[u8] = b"\x1b]1337\x07";
+    let (_, handler) = parse_bytes(bytes);
+
+    assert_eq!(handler.iterm_image_starts, 0);
+    assert_eq!(handler.iterm_image_ends, 0);
+    assert!(handler.iterm_image_data.is_empty());
+}
+
+#[test]
+fn parse_osc1337_missing_parameter_st_terminated_ignored() {
+    // Same as above but terminated by ST (ESC \) instead of BEL.
+    let bytes: &[u8] = b"\x1b]1337\x1b\\";
+    let (_, handler) = parse_bytes(bytes);
+
+    assert_eq!(handler.iterm_image_starts, 0);
+    assert_eq!(handler.iterm_image_ends, 0);
+    assert!(handler.iterm_image_data.is_empty());
+}
+
+#[test]
+fn parse_osc1337_valid_inline_image() {
+    // A valid `File=` inline-image sequence must still be handled.
+    let bytes: &[u8] = b"\x1b]1337;File=inline=1;size=4:QUFCQg==\x07";
+    let (_, handler) = parse_bytes(bytes);
+
+    assert_eq!(handler.iterm_image_starts, 1);
+    assert_eq!(handler.iterm_image_ends, 1);
+    assert_eq!(handler.iterm_image_data, vec![b"QUFCQg==".to_vec()]);
 }
 
 #[test]

@@ -1112,7 +1112,14 @@ where
 
             // iTerm inline image protocol.
             b"1337" => {
-                if params[1].starts_with(b"File=") {
+                // An incomplete OSC 1337 sequence may not contain the required
+                // second parameter (e.g. `OSC 1337 ST`). Bail out safely instead
+                // of indexing past the parsed parameter list, which would panic.
+                let Some(second_param) = params.get(1) else {
+                    return unhandled(params);
+                };
+
+                if second_param.starts_with(b"File=") {
                     let metadata = parse_iterm_image_metadata(params);
 
                     let last_param = match params.last() {
@@ -1128,16 +1135,16 @@ where
                     self.handler.start_iterm_image_receiving(metadata);
                     self.handler.on_iterm_image_data_received(image_data);
                     self.handler.end_iterm_image_receiving();
-                } else if params[1].starts_with(b"MultipartFile=") {
+                } else if second_param.starts_with(b"MultipartFile=") {
                     let metadata = parse_iterm_image_metadata(params);
                     self.handler.start_iterm_image_receiving(metadata);
-                } else if params[1].starts_with(b"FilePart=") {
-                    let image_data = match params[1].iter().position(|&byte| byte == b'=') {
-                        Some(position) => &params[1][position + 1..],
+                } else if second_param.starts_with(b"FilePart=") {
+                    let image_data = match second_param.iter().position(|&byte| byte == b'=') {
+                        Some(position) => &second_param[position + 1..],
                         None => return unhandled(params),
                     };
                     self.handler.on_iterm_image_data_received(image_data);
-                } else if params[1].starts_with(b"FileEnd") {
+                } else if second_param.starts_with(b"FileEnd") {
                     self.handler.end_iterm_image_receiving();
                 } else {
                     unhandled(params)

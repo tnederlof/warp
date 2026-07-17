@@ -138,6 +138,75 @@ fn llm_info_round_trip_serializes_and_deserializes() {
     assert_eq!(info, round_tripped);
 }
 
+// -- AvailableLLMs default resolution tests --
+
+/// Builds an `AvailableLLMs` JSON string with the given `default_id` and choice ids.
+fn available_llms_json(default_id: &str, choice_ids: &[&str]) -> String {
+    let choices: Vec<String> = choice_ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#"{{
+                    "display_name": "{id}",
+                    "id": "{id}",
+                    "usage_metadata": {{ "request_multiplier": 1, "credit_multiplier": null }},
+                    "provider": "Unknown"
+                }}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{ "default_id": "{default_id}", "choices": [{}] }}"#,
+        choices.join(",")
+    )
+}
+
+#[test]
+fn available_llms_deserializes_with_missing_default_and_resolves_first_choice() {
+    // Previously serialized data can name a default that is no longer present in its
+    // (nonempty) choices. Deserialization must succeed and resolving the default must
+    // fall back deterministically to the first choice rather than panicking.
+    let raw = available_llms_json("no-longer-here", &["gpt-4o", "claude-3"]);
+    let available: AvailableLLMs =
+        serde_json::from_str(&raw).expect("should deserialize with missing default");
+
+    let default = available.default_llm_info();
+    assert_eq!(
+        default.id.as_str(),
+        "gpt-4o",
+        "should fall back to the first choice when the stored default is absent"
+    );
+}
+
+#[test]
+fn available_llms_preserves_present_default() {
+    // Valid data whose default model is still present must be left untouched.
+    let raw = available_llms_json("claude-3", &["gpt-4o", "claude-3"]);
+    let available: AvailableLLMs =
+        serde_json::from_str(&raw).expect("should deserialize with present default");
+
+    let default = available.default_llm_info();
+    assert_eq!(default.id.as_str(), "claude-3");
+}
+
+#[test]
+fn available_llms_new_rejects_empty_choices() {
+    // The empty-choice invariant is still enforced by the constructor.
+    let result = AvailableLLMs::new("some-id".into(), Vec::<LLMInfo>::new(), None);
+    assert!(result.is_err(), "empty choices should be rejected");
+}
+
+#[test]
+#[should_panic(expected = "nonempty choice list")]
+fn available_llms_default_panics_on_empty_choices() {
+    // The empty-choice invariant is preserved: resolving a default with no choices at
+    // all is a genuine invariant violation and still panics.
+    let raw = available_llms_json("some-id", &[]);
+    let available: AvailableLLMs =
+        serde_json::from_str(&raw).expect("should deserialize empty choices");
+    let _ = available.default_llm_info();
+}
+
 // -- build_custom_llm_infos / display label tests --
 
 fn endpoint(

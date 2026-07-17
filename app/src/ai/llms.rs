@@ -385,8 +385,16 @@ impl AvailableLLMs {
     }
 
     fn default_llm_info(&self) -> &LLMInfo {
-        self.info_for_id(&self.default_id)
-            .expect("Default LLM ID must be present in choices")
+        self.info_for_id(&self.default_id).unwrap_or_else(|| {
+            // Deserialized data can name a `default_id` that is no longer present in a
+            // (nonempty) `choices` list, since the derived `Deserialize` bypasses the
+            // invariant checks in `new`. Rather than panicking, fall back deterministically
+            // to the first choice (matching the fallback in `new`). An empty choice list
+            // remains an invariant violation and still panics.
+            self.choices
+                .first()
+                .expect("AvailableLLMs must have a nonempty choice list")
+        })
     }
 
     #[cfg(feature = "integration_tests")]

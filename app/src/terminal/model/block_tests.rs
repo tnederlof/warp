@@ -919,6 +919,116 @@ fn test_selection_bounds_all_grids_single_line_lprompt_command_starting_newline(
     assert_eq!(all_grids, "lprompt%\nrprompt\ncmd1\noutput1\noutput2");
 }
 
+/// When custom prompts are honored, copying command and output should include the visible
+/// left prompt, command, right prompt (when present), and output, in display order.
+#[test]
+fn test_command_and_output_to_string_custom_prompt_with_rprompt() {
+    let block_index = BlockIndex::zero();
+    // Grid contents:
+    // -----
+    // lprompt%cmd1 rprompt
+    // output1
+    // output2
+    // -----
+
+    let mut prompt_and_command_grid = mock_blockgrid("lprompt%cmd1");
+    prompt_and_command_grid.finish();
+    let mut rprompt_grid = mock_blockgrid("rprompt");
+    rprompt_grid.finish();
+    let mut output_grid = mock_blockgrid("output1\r\noutput2\r\n");
+    output_grid.finish();
+
+    let mut block = create_test_block_with_grids(
+        block_index,
+        prompt_and_command_grid,
+        rprompt_grid,
+        output_grid,
+        true, /* honor_ps1 */
+    );
+    block.set_raw_prompt_end_point(Some(PromptEndPoint::PromptEnd {
+        point: Point::new(0, 7),
+        has_extra_trailing_newline: false,
+    }));
+
+    assert_eq!(
+        block.command_and_output_to_string(),
+        "lprompt%cmd1\nrprompt\noutput1\noutput2"
+    );
+}
+
+/// When custom prompts are honored but there is no right prompt, copying command and output
+/// should include the left prompt, command, and output, but no (empty) right prompt line.
+#[test]
+fn test_command_and_output_to_string_custom_prompt_without_rprompt() {
+    let block_index = BlockIndex::zero();
+    // Grid contents:
+    // -----
+    // lprompt%cmd1
+    // output1
+    // output2
+    // -----
+
+    let mut prompt_and_command_grid = mock_blockgrid("lprompt%cmd1");
+    prompt_and_command_grid.finish();
+    let mut rprompt_grid = mock_blockgrid("");
+    rprompt_grid.finish();
+    let mut output_grid = mock_blockgrid("output1\r\noutput2\r\n");
+    output_grid.finish();
+
+    let mut block = create_test_block_with_grids(
+        block_index,
+        prompt_and_command_grid,
+        rprompt_grid,
+        output_grid,
+        true, /* honor_ps1 */
+    );
+    block.set_raw_prompt_end_point(Some(PromptEndPoint::PromptEnd {
+        point: Point::new(0, 7),
+        has_extra_trailing_newline: false,
+    }));
+
+    assert_eq!(
+        block.command_and_output_to_string(),
+        "lprompt%cmd1\noutput1\noutput2"
+    );
+}
+
+/// When Warp's own prompt is used, the prompt is rendered separately from the command content,
+/// so copying command and output should only include the command and output (no prompt or
+/// right prompt), matching the historical behavior.
+#[test]
+fn test_command_and_output_to_string_warp_prompt() {
+    let block_index = BlockIndex::zero();
+    // Combined grid contents (Warp renders its own prompt separately):
+    // -----
+    // cmd1
+    // -----
+
+    let mut prompt_and_command_grid = mock_blockgrid("cmd1");
+    prompt_and_command_grid.finish();
+    // Even if an rprompt is present, it should NOT be copied in the Warp prompt case.
+    let mut rprompt_grid = mock_blockgrid("rprompt");
+    rprompt_grid.finish();
+    let mut output_grid = mock_blockgrid("output1\r\noutput2\r\n");
+    output_grid.finish();
+
+    let mut block = create_test_block_with_grids(
+        block_index,
+        prompt_and_command_grid,
+        rprompt_grid,
+        output_grid,
+        false, /* honor_ps1 */
+    );
+    // Setting the Warp prompt caches the command start point at the top of the combined grid,
+    // as it would be during normal use of the Warp prompt.
+    block.set_honor_ps1(false);
+
+    assert_eq!(
+        block.command_and_output_to_string(),
+        "cmd1\noutput1\noutput2"
+    );
+}
+
 /// Tests the multiline lprompt case, with no command content (where prompt end point is NOT defined).
 #[test]
 fn test_selection_bounds_all_grids_multiline_lprompt_no_command() {

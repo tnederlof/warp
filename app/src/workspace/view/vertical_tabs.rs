@@ -1954,6 +1954,12 @@ fn render_tab_group_internal(
     let is_being_renamed = is_active && workspace.current_workspace_state.is_tab_being_renamed();
     let rename_editor = workspace.tab_rename_editor.clone();
     let has_custom_title = pane_group.custom_title(app).is_some();
+    let show_group_header = should_show_group_header(
+        display_granularity,
+        visible_pane_ids.len(),
+        has_custom_title,
+        is_being_renamed,
+    );
     let displayed_tab_title_override = (!uses_outer_group_container)
         .then(|| pane_group.custom_title(app))
         .flatten();
@@ -2083,7 +2089,7 @@ fn render_tab_group_internal(
             let mut group = Flex::column()
                 .with_main_axis_size(MainAxisSize::Min)
                 .with_cross_axis_alignment(CrossAxisAlignment::Stretch);
-            if has_custom_title || is_being_renamed {
+            if show_group_header {
                 group.add_child(render_group_header(
                     GroupHeaderProps {
                         tab_index,
@@ -2096,12 +2102,11 @@ fn render_tab_group_internal(
                 ));
             }
 
-            let show_header = has_custom_title || is_being_renamed;
             let mut body_padding = Padding::uniform(0.)
                 .with_left(GROUP_HORIZONTAL_PADDING)
                 .with_right(GROUP_HORIZONTAL_PADDING)
                 .with_bottom(GROUP_BODY_BOTTOM_PADDING);
-            if !show_header {
+            if !show_group_header {
                 body_padding = body_padding.with_top(GROUP_BODY_BOTTOM_PADDING);
             }
             group.add_child(
@@ -3465,6 +3470,16 @@ fn pane_matches_query(props: &PaneProps<'_>, query_lower: &str, app: &AppContext
 
 fn uses_outer_group_container(display_granularity: VerticalTabsDisplayGranularity) -> bool {
     matches!(display_granularity, VerticalTabsDisplayGranularity::Panes)
+}
+
+fn should_show_group_header(
+    display_granularity: VerticalTabsDisplayGranularity,
+    visible_pane_count: usize,
+    has_custom_title: bool,
+    is_being_renamed: bool,
+) -> bool {
+    matches!(display_granularity, VerticalTabsDisplayGranularity::Panes)
+        && (visible_pane_count > 1 || has_custom_title || is_being_renamed)
 }
 
 fn search_fragments_contain_query(fragments: &[String], query_lower: &str) -> bool {

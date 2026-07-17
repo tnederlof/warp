@@ -12,7 +12,7 @@ use super::{
     pane_ids_for_display_granularity, pane_search_text_fragments, preferred_agent_tab_titles,
     push_normalized_unique_summary_label, search_fragments_contain_query,
     select_summary_pane_kind_icons, should_keep_detail_sidecar_visible_for_mouse_position,
-    sort_summary_primary_labels_status_first, summary_overflow_count,
+    should_show_group_header, sort_summary_primary_labels_status_first, summary_overflow_count,
     summary_search_text_fragments, terminal_kind_badge_label, terminal_primary_line_data,
     terminal_pull_request_badge_label, terminal_search_text_fragments,
     terminal_title_fallback_font, uses_outer_group_container, visible_pane_ids_for_detail_target,
@@ -633,6 +633,45 @@ fn panes_granularity_uses_outer_group_container() {
 fn tabs_granularity_does_not_use_outer_group_container() {
     assert!(!uses_outer_group_container(
         VerticalTabsDisplayGranularity::Tabs
+    ));
+}
+
+#[test]
+fn multi_pane_tab_shows_group_header_even_when_auto_named() {
+    // An automatically named tab (no custom title, not being renamed) with
+    // multiple panes must still show a header so its panes read as a group.
+    assert!(should_show_group_header(
+        false, // has_custom_title
+        false, // is_being_renamed
+        2,     // rendered_pane_count
+    ));
+}
+
+#[test]
+fn single_pane_tab_without_custom_title_hides_group_header() {
+    // A lone pane without a custom title must not gain a redundant header.
+    assert!(!should_show_group_header(
+        false, // has_custom_title
+        false, // is_being_renamed
+        1,     // rendered_pane_count
+    ));
+}
+
+#[test]
+fn custom_title_shows_group_header_for_single_pane_tab() {
+    assert!(should_show_group_header(
+        true,  // has_custom_title
+        false, // is_being_renamed
+        1,     // rendered_pane_count
+    ));
+}
+
+#[test]
+fn active_rename_shows_group_header_for_single_pane_tab() {
+    assert!(should_show_group_header(
+        false, // has_custom_title
+        true,  // is_being_renamed
+        1,     // rendered_pane_count
     ));
 }
 

@@ -1901,6 +1901,7 @@ fn render_tab_group_internal(
         display_granularity,
     );
     let pane_ids_to_render: &[PaneId] = filtered_pane_ids.unwrap_or(&representative_pane_ids);
+    let rendered_pane_count = pane_ids_to_render.len();
     let PaneGroupStateHandles {
         group: group_mouse_state,
         header: group_header_mouse_state,
@@ -2083,7 +2084,9 @@ fn render_tab_group_internal(
             let mut group = Flex::column()
                 .with_main_axis_size(MainAxisSize::Min)
                 .with_cross_axis_alignment(CrossAxisAlignment::Stretch);
-            if has_custom_title || is_being_renamed {
+            let show_header =
+                should_show_group_header(has_custom_title, is_being_renamed, rendered_pane_count);
+            if show_header {
                 group.add_child(render_group_header(
                     GroupHeaderProps {
                         tab_index,
@@ -2096,7 +2099,6 @@ fn render_tab_group_internal(
                 ));
             }
 
-            let show_header = has_custom_title || is_being_renamed;
             let mut body_padding = Padding::uniform(0.)
                 .with_left(GROUP_HORIZONTAL_PADDING)
                 .with_right(GROUP_HORIZONTAL_PADDING)
@@ -3465,6 +3467,20 @@ fn pane_matches_query(props: &PaneProps<'_>, query_lower: &str, app: &AppContext
 
 fn uses_outer_group_container(display_granularity: VerticalTabsDisplayGranularity) -> bool {
     matches!(display_granularity, VerticalTabsDisplayGranularity::Panes)
+}
+
+/// Whether a `Panes`-granularity group container should render its title header.
+///
+/// A multi-pane tab always shows a header so its panes read as a group, even
+/// when the tab is automatically named (otherwise the panes appear ungrouped).
+/// A single-pane tab only shows a header when it has a custom title or is being
+/// renamed, to avoid a redundant header over a lone row.
+fn should_show_group_header(
+    has_custom_title: bool,
+    is_being_renamed: bool,
+    rendered_pane_count: usize,
+) -> bool {
+    has_custom_title || is_being_renamed || rendered_pane_count > 1
 }
 
 fn search_fragments_contain_query(fragments: &[String], query_lower: &str) -> bool {

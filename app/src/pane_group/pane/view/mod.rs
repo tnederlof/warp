@@ -8,8 +8,8 @@ pub use header_content::{
     HeaderContent, HeaderRenderContext, StandardHeader, StandardHeaderOptions,
 };
 use warpui::elements::{
-    Border, Container, DropTarget, DropTargetData, Flex, MainAxisSize, ParentElement, SavePosition,
-    Shrinkable,
+    Border, ConstrainedBox, Container, DropTarget, DropTargetData, Flex, MainAxisSize,
+    ParentElement, SavePosition, Shrinkable,
 };
 use warpui::keymap::EditableBinding;
 use warpui::presenter::ChildView;
@@ -30,6 +30,18 @@ use crate::settings::{PaneSettings, PaneSettingsChangedEvent};
 use crate::util::bindings::CustomAction;
 
 const HAS_SHARED_OBJECT_CONTEXT_KEY: &str = "PaneView_HasSharedObject";
+const PANE_DRAG_PREVIEW_WIDTH: f32 = 200.;
+
+fn render_pane_drag_preview(header: Box<dyn Element>) -> Box<dyn Element> {
+    ConstrainedBox::new(
+        Flex::column()
+            .with_main_axis_size(MainAxisSize::Min)
+            .with_child(header)
+            .finish(),
+    )
+    .with_max_width(PANE_DRAG_PREVIEW_WIDTH)
+    .finish()
+}
 
 pub fn init(app: &mut AppContext) {
     use warpui::keymap::macros::*;
@@ -365,11 +377,11 @@ impl<P: BackingView> View for PaneView<P> {
 
         // Check if pane is visible before deciding on flex sizing
         if !self.header.as_ref(app).is_visible_in_pane_group() {
-            // When header is not visible (e.g. during drag operation), use Min sizing to avoid infinite constraint panic.
-            let column = Flex::column()
-                .with_main_axis_size(MainAxisSize::Min)
-                .with_child(ChildView::new(&self.header).finish());
-            return column.finish();
+            // The pane tree can give a hidden pane an unbounded constraint while its floating
+            // drag preview remains visible. Keep the intrinsic height while capping the width so
+            // overflowing header content such as the orchestration pill bar cannot paint invalid
+            // geometry.
+            return render_pane_drag_preview(ChildView::new(&self.header).finish());
         }
 
         // Normal case: pane is visible (i.e. not being dragged), use Max sizing to fill available space
@@ -451,3 +463,7 @@ impl DropTargetData for PaneDropTargetData {
         self
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

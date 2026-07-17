@@ -19,7 +19,7 @@ use warpui::{
 };
 
 use super::header_content::{HeaderContent, HeaderRenderContext, StandardHeaderOptions};
-use super::PaneDropTargetData;
+use super::{PaneDropTargetData, PANE_DRAG_PREVIEW_WIDTH};
 use crate::appearance::Appearance;
 use crate::menu::{Menu, MenuItem};
 use crate::pane_group::focus_state::{PaneFocusHandle, PaneGroupFocusEvent};
@@ -1175,7 +1175,7 @@ fn render_draggable_placeholder_element(
     Container::new(
         ConstrainedBox::new(title)
             .with_height(28.)
-            .with_width(200.)
+            .with_width(PANE_DRAG_PREVIEW_WIDTH)
             .finish(),
     )
     .with_uniform_padding(4.)

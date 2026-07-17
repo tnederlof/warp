@@ -204,6 +204,52 @@ fn test_to_relative_path() {
 }
 
 #[test]
+fn test_resolve_windows_build_profile_prefers_explicit_full_profile() {
+    // The bundle tooling's explicit full/custom profile wins even when Cargo's
+    // `PROFILE` is also present.
+    assert_eq!(
+        resolve_windows_build_profile(Some("production".to_string()), Some("release".to_string()),),
+        "production",
+    );
+    assert_eq!(
+        resolve_windows_build_profile(Some("release".to_string()), None),
+        "release",
+    );
+}
+
+#[test]
+fn test_resolve_windows_build_profile_falls_back_to_cargo_profile() {
+    // A direct `cargo build --release` sets `PROFILE=release` but not
+    // `CARGO_FULL_PROFILE`, so we should honor the active Cargo profile rather than
+    // defaulting to `debug`.
+    assert_eq!(
+        resolve_windows_build_profile(None, Some("release".to_string())),
+        "release",
+    );
+    assert_eq!(
+        resolve_windows_build_profile(None, Some("debug".to_string())),
+        "debug",
+    );
+    // An empty full profile is treated as absent.
+    assert_eq!(
+        resolve_windows_build_profile(Some(String::new()), Some("release".to_string())),
+        "release",
+    );
+}
+
+#[test]
+fn test_resolve_windows_build_profile_defaults_to_debug() {
+    // When neither profile source is available we retain the historical `debug`
+    // fallback, matching Cargo's own default.
+    assert_eq!(resolve_windows_build_profile(None, None), "debug");
+    // Empty values from either source are treated as absent.
+    assert_eq!(
+        resolve_windows_build_profile(Some(String::new()), Some(String::new())),
+        "debug",
+    );
+}
+
+#[test]
 fn test_normalize_relative_path_for_glob() {
     use std::path::Path;
 

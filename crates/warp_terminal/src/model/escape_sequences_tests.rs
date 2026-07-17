@@ -58,6 +58,56 @@ fn test_keystroke_to_c0_control_code() {
 }
 
 #[test]
+fn test_plain_and_shift_only_backspace_to_escape_sequence() {
+    let test_cases: &[(Keystroke, Vec<u8>)] = &[
+        (Keystroke::parse("backspace").unwrap(), vec![C0::DEL]),
+        (Keystroke::parse("shift-backspace").unwrap(), vec![C0::DEL]),
+    ];
+
+    let terminal_model_mock = TerminalModelMock::new();
+    validate_keystroke_test_cases(test_cases, &terminal_model_mock);
+}
+
+#[test]
+fn test_modified_backspace_keystrokes_retain_existing_handling() {
+    let test_cases = if OperatingSystem::get().is_mac() {
+        vec![
+            ("ctrl-backspace", None),
+            ("alt-backspace", None),
+            ("meta-backspace", Some(vec![C0::ESC, C0::DEL])),
+            ("cmd-backspace", None),
+            ("shift-ctrl-backspace", None),
+            ("shift-alt-backspace", None),
+            ("shift-meta-backspace", Some(vec![C0::ESC, C0::DEL])),
+            ("shift-cmd-backspace", None),
+        ]
+    } else {
+        vec![
+            ("ctrl-backspace", None),
+            ("alt-backspace", Some(vec![C0::ESC, C0::DEL])),
+            ("meta-backspace", None),
+            ("cmd-backspace", None),
+            ("shift-ctrl-backspace", None),
+            ("shift-alt-backspace", Some(vec![C0::ESC, C0::DEL])),
+            ("shift-meta-backspace", None),
+            ("shift-cmd-backspace", None),
+        ]
+    };
+
+    let terminal_model_mock = TerminalModelMock::new();
+    for (input, expected_result) in test_cases {
+        let keystroke = Keystroke::parse(input).unwrap();
+        let result = KeystrokeWithDetails {
+            keystroke: &keystroke,
+            key_without_modifiers: None,
+            chars: None,
+        }
+        .to_escape_sequence(&terminal_model_mock);
+        assert_eq!(expected_result, result, "Key: {input}");
+    }
+}
+
+#[test]
 fn test_mouse_actions_to_escape_sequence() {
     // Validating we produce the correct escape sequences.
     let test_cases: &[(MouseState, Vec<u8>)] = &[
@@ -596,6 +646,10 @@ fn test_keyboard_enhancement_basic_keys() {
         (
             Keystroke::parse("ctrl-backspace").unwrap(),
             b"\x1b[127;5u".to_vec(),
+        ),
+        (
+            Keystroke::parse("shift-backspace").unwrap(),
+            b"\x1b[127;2u".to_vec(),
         ),
         // Space (key code 32)
         (Keystroke::parse(" ").unwrap(), b"\x1b[32u".to_vec()),

@@ -15,7 +15,7 @@ use warp_util::assets::{
     ASSETS_DIR, ASYNC_ASSETS_DIR, CONPTY_DLL_FILE, DXCOMPILER_DLL_FILE, DXIL_DLL_FILE,
     OPEN_CONSOLE_EXE_FILE, REMOTE_ASSETS_DIR, WINDOWS_ASSETS_DIR,
 };
-use warp_util::path::app_target_dir;
+use warp_util::path::{app_target_dir, resolve_windows_build_profile};
 
 fn main() -> Result<()> {
     cfg_aliases! {
@@ -126,8 +126,18 @@ fn main() -> Result<()> {
         // Ideally we could access `CARGO_TARGET_DIR` but this doesn't exist at build time.
         // See https://github.com/rust-lang/cargo/issues/9661.
         //
-        // Cargo defaults to the `debug` profile.
-        let cargo_full_profile = env::var("CARGO_FULL_PROFILE").unwrap_or(String::from("debug"));
+        // The bundle tooling sets `CARGO_FULL_PROFILE` to the full (possibly custom)
+        // profile name, which we honor first. When it is absent — for example on a
+        // direct `cargo build --release` — we fall back to Cargo's built-in `PROFILE`
+        // so we don't incorrectly assume the `debug` target subdirectory. `PROFILE` is
+        // itself unset only in unusual setups, in which case Cargo's `debug` default is
+        // used.
+        println!("cargo:rerun-if-env-changed=CARGO_FULL_PROFILE");
+        println!("cargo:rerun-if-env-changed=PROFILE");
+        let cargo_full_profile = resolve_windows_build_profile(
+            env::var("CARGO_FULL_PROFILE").ok(),
+            env::var("PROFILE").ok(),
+        );
         let target_dir =
             app_target_dir(&cargo_full_profile).expect("Could not get app target directory");
         copy_windows_assets(&target_dir);

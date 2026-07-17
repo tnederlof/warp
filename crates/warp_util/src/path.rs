@@ -316,6 +316,31 @@ pub fn app_target_dir(profile: &str) -> Result<PathBuf, TargetDirError> {
     Ok(Path::new(workspace_dir).join("target").join(profile))
 }
 
+/// Resolves the Cargo build profile name used to locate the app target directory on
+/// Windows.
+///
+/// The precedence is:
+/// 1. `full_profile` — the bundle tooling's explicit full (possibly custom) profile,
+///    passed through as `CARGO_FULL_PROFILE`. This is honored first so custom profiles
+///    resolve to the correct `target/<profile>` subdirectory.
+/// 2. `cargo_profile` — Cargo's built-in `PROFILE` (`debug` or `release`), set for every
+///    build script. This ensures a direct `cargo build --release` looks under
+///    `target/release` instead of incorrectly falling back to `target/debug`.
+/// 3. `"debug"` — the final fallback, matching Cargo's own default, used only when
+///    neither profile source is available.
+///
+/// Empty values are treated as absent so that an unset-but-exported variable does not
+/// resolve to an empty target subdirectory.
+pub fn resolve_windows_build_profile(
+    full_profile: Option<String>,
+    cargo_profile: Option<String>,
+) -> String {
+    full_profile
+        .filter(|profile| !profile.is_empty())
+        .or_else(|| cargo_profile.filter(|profile| !profile.is_empty()))
+        .unwrap_or_else(|| String::from("debug"))
+}
+
 #[derive(Error, Debug)]
 pub enum MSYS2PathConversionError {
     #[error("Given path was not a UNIX path")]

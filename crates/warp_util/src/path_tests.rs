@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn build_profile_prefers_explicit_full_profile() {
+    assert_eq!(
+        resolve_build_profile(Some("release-lto"), Some("release")),
+        "release-lto"
+    );
+}
+
+#[test]
+fn build_profile_uses_cargo_profile_without_explicit_full_profile() {
+    assert_eq!(resolve_build_profile(None, Some("release")), "release");
+}
+
+#[test]
+fn build_profile_defaults_to_debug_without_profile() {
+    assert_eq!(resolve_build_profile(None, None), "debug");
+}
+
+#[test]
 fn test_user_friendly_path_with_home() {
     let home = "/Users/blue";
     assert_eq!(

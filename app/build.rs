@@ -15,7 +15,7 @@ use warp_util::assets::{
     ASSETS_DIR, ASYNC_ASSETS_DIR, CONPTY_DLL_FILE, DXCOMPILER_DLL_FILE, DXIL_DLL_FILE,
     OPEN_CONSOLE_EXE_FILE, REMOTE_ASSETS_DIR, WINDOWS_ASSETS_DIR,
 };
-use warp_util::path::app_target_dir;
+use warp_util::path::{app_target_dir, resolve_build_profile};
 
 fn main() -> Result<()> {
     cfg_aliases! {
@@ -126,10 +126,13 @@ fn main() -> Result<()> {
         // Ideally we could access `CARGO_TARGET_DIR` but this doesn't exist at build time.
         // See https://github.com/rust-lang/cargo/issues/9661.
         //
-        // Cargo defaults to the `debug` profile.
-        let cargo_full_profile = env::var("CARGO_FULL_PROFILE").unwrap_or(String::from("debug"));
-        let target_dir =
-            app_target_dir(&cargo_full_profile).expect("Could not get app target directory");
+        // Prefer the full profile supplied by bundle tooling, then Cargo's active profile.
+        // Cargo defaults to the `debug` profile when neither is available.
+        let cargo_full_profile = env::var("CARGO_FULL_PROFILE").ok();
+        let cargo_profile = env::var("PROFILE").ok();
+        let build_profile =
+            resolve_build_profile(cargo_full_profile.as_deref(), cargo_profile.as_deref());
+        let target_dir = app_target_dir(build_profile).expect("Could not get app target directory");
         copy_windows_assets(&target_dir);
 
         #[cfg(windows)]

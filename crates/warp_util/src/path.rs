@@ -303,6 +303,18 @@ pub enum TargetDirError {
     NoManifestDirParent,
 }
 
+/// Resolves the Cargo profile name used for an application build.
+///
+/// Bundle tooling can provide the full name of a custom profile, while direct Cargo builds only
+/// provide the active built-in profile. Cargo defaults to the `debug` profile when neither value
+/// is available.
+pub fn resolve_build_profile<'a>(
+    full_profile: Option<&'a str>,
+    cargo_profile: Option<&'a str>,
+) -> &'a str {
+    full_profile.or(cargo_profile).unwrap_or("debug")
+}
+
 /// Retrieves the target directory.
 pub fn app_target_dir(profile: &str) -> Result<PathBuf, TargetDirError> {
     // TODO(CORE-2805): Make sure this works in distribution.

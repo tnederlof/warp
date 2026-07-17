@@ -343,6 +343,17 @@ impl GridStorage {
                 let mut wrapped = match row.shrink(columns) {
                     Some(wrapped) if reflow => wrapped,
                     _ => {
+                        // Without reflow, shrinking can truncate the spacer half of a wide
+                        // character while retaining its leading cell. Clear the retained cell
+                        // so later row iteration does not encounter an invalid wide character
+                        // pair, while preserving its background color.
+                        let last_cell = if reflow { None } else { row.last_mut() };
+                        if let Some(cell) =
+                            last_cell.filter(|cell| cell.flags().contains(Flags::WIDE_CHAR))
+                        {
+                            let bg = cell.bg;
+                            *cell = bg.into();
+                        }
                         let cursor_buffer_line =
                             self.rows.saturating_sub(self.cursor.point.row.0 + 1);
                         let max_cursor_line =

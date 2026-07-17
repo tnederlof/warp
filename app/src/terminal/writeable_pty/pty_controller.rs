@@ -797,7 +797,34 @@ fn bytes_to_execute_command(
     shell_type: ShellType,
     is_bracketed_paste_enabled: bool,
 ) -> Vec<u8> {
+    bytes_to_execute_command_impl(
+        command,
+        shell_type,
+        is_bracketed_paste_enabled,
+        cfg!(target_os = "windows"),
+    )
+}
+
+/// Platform-parameterized implementation of [`bytes_to_execute_command`].
+///
+/// `is_host_windows` is threaded through explicitly (rather than read from `cfg!` directly) so the
+/// Windows and non-Windows line-ending behavior can both be exercised in unit tests regardless of
+/// the host the tests run on.
+fn bytes_to_execute_command_impl(
+    command: &str,
+    shell_type: ShellType,
+    is_bracketed_paste_enabled: bool,
+    is_host_windows: bool,
+) -> Vec<u8> {
     let mut command_bytes = shell_type.kill_buffer_bytes().to_vec();
+
+    // Strip escape characters and then normalize the command's line endings for the target shell
+    // and host platform. This is applied to both the bracketed and unbracketed paste paths below so
+    // that the two paths handle line endings identically.
+    let command_without_escapes = command.replace(escape_sequences::C0::ESC as char, "");
+    let command =
+        normalize_command_line_endings(&command_without_escapes, shell_type, is_host_windows);
+    let command: &str = command.as_ref();
 
     // Only execute the command via bracketed paste if the command is not empty. Some ZSH
     // bracketed paste magic functions return errors if bracketed paste is used without text
@@ -820,28 +847,44 @@ fn bytes_to_execute_command(
                 let (leading_whitespace, rest_of_command) =
                     command.split_at(command.len() - command.trim_start().len());
                 command_bytes.extend(leading_whitespace.as_bytes());
-                command_bytes.extend(wrap_bytes_in_bracketed_paste(
-                    rest_of_command
-                        .replace(escape_sequences::C0::ESC as char, "")
-                        .into_bytes(),
-                ));
+                command_bytes.extend(wrap_bytes_in_bracketed_paste(rest_of_command.bytes()));
             }
-            _ => command_bytes.extend(wrap_bytes_in_bracketed_paste(
-                command
-                    .replace(escape_sequences::C0::ESC as char, "")
-                    .into_bytes(),
-            )),
+            _ => command_bytes.extend(wrap_bytes_in_bracketed_paste(command.bytes())),
         }
     } else {
-        let command_without_escapes = command.replace(escape_sequences::C0::ESC as char, "");
-        // This is a fix for PLAT-770 to allow multi-line commands in Powershell.
-        // In general, shells without bracketed paste don't handle `\n` that well,
-        // and in the case of PowerShell, it is explicitly ignored.
-        let command_without_newlines = LINEFEED_REGEX.replace_all(&command_without_escapes, "\r");
-        command_bytes.extend(command_without_newlines.as_bytes());
+        command_bytes.extend(command.as_bytes());
     }
     command_bytes.extend(shell_type.execute_command_bytes().to_vec());
     command_bytes
+}
+
+/// Normalizes the line endings in `command` so they are appropriate for the target `shell_type`.
+///
+/// PowerShell executes a line when it receives a carriage return and ignores bare line feeds, so
+/// every line feed (optionally preceded by a carriage return) is rewritten to a carriage return.
+/// This is the PLAT-770 fix that allows multi-line commands to run in PowerShell.
+///
+/// POSIX shells (bash/zsh/fish) execute on a line feed. When a command copied from a Windows source
+/// (i.e. with CRLF line endings) is pasted into a POSIX shell running under Windows (WSL, MSYS2,
+/// Docker, ...), the stray carriage returns would otherwise be preserved verbatim or interpreted as
+/// additional command executions. To avoid this, CRLF (and any lone carriage returns) are
+/// normalized to plain line feeds when the host is Windows. On other platforms the command already
+/// uses valid POSIX (LF) line endings, so it is returned untouched.
+fn normalize_command_line_endings(
+    command: &str,
+    shell_type: ShellType,
+    is_host_windows: bool,
+) -> Cow<'_, str> {
+    match shell_type {
+        ShellType::PowerShell => LINEFEED_REGEX.replace_all(command, "\r"),
+        ShellType::Bash | ShellType::Zsh | ShellType::Fish => {
+            if is_host_windows && command.contains('\r') {
+                Cow::Owned(command.replace("\r\n", "\n").replace('\r', "\n"))
+            } else {
+                Cow::Borrowed(command)
+            }
+        }
+    }
 }
 
 /// Returns a vector containing the given `bytes` wrapped in bracketed paste start and end
@@ -864,4 +907,151 @@ pub enum EventLoopSendError {
 
 pub trait EventLoopSender: 'static {
     fn send(&self, message: Message) -> Result<(), EventLoopSendError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Builds the byte sequence we expect `bytes_to_execute_command_impl` to produce, i.e. the
+    /// shell's kill-buffer prefix, the (already-normalized) command body, and the shell's execute
+    /// suffix.
+    fn expected(shell_type: ShellType, body: &[u8]) -> Vec<u8> {
+        let mut bytes = shell_type.kill_buffer_bytes().to_vec();
+        bytes.extend_from_slice(body);
+        bytes.extend_from_slice(shell_type.execute_command_bytes());
+        bytes
+    }
+
+    /// Wraps `inner` in the bracketed-paste start/end escape sequences.
+    fn bracketed(inner: &[u8]) -> Vec<u8> {
+        let mut bytes = escape_sequences::BRACKETED_PASTE_START.to_vec();
+        bytes.extend_from_slice(inner);
+        bytes.extend_from_slice(escape_sequences::BRACKETED_PASTE_END);
+        bytes
+    }
+
+    // --- POSIX shells on Windows: CRLF must be normalized to LF ------------------------------
+
+    #[test]
+    fn posix_on_windows_normalizes_crlf_to_lf_unbracketed() {
+        let bytes = bytes_to_execute_command_impl(
+            "echo hi\r\nls\r\n",
+            ShellType::Bash,
+            /* bracketed */ false,
+            /* windows */ true,
+        );
+        assert_eq!(bytes, expected(ShellType::Bash, b"echo hi\nls\n"));
+    }
+
+    #[test]
+    fn posix_on_windows_normalizes_crlf_to_lf_bracketed() {
+        let bytes = bytes_to_execute_command_impl(
+            "echo hi\r\nls",
+            ShellType::Zsh,
+            /* bracketed */ true,
+            /* windows */ true,
+        );
+        assert_eq!(bytes, expected(ShellType::Zsh, &bracketed(b"echo hi\nls")),);
+    }
+
+    #[test]
+    fn posix_on_windows_normalizes_stray_carriage_return() {
+        // A lone carriage return (not part of a CRLF pair) is also collapsed to a line feed.
+        let bytes = bytes_to_execute_command_impl(
+            "echo hi\rls",
+            ShellType::Bash,
+            /* bracketed */ false,
+            /* windows */ true,
+        );
+        assert_eq!(bytes, expected(ShellType::Bash, b"echo hi\nls"));
+    }
+
+    // --- POSIX shells off Windows: valid POSIX (LF) endings are preserved --------------------
+
+    #[test]
+    fn posix_off_windows_preserves_lf_unbracketed() {
+        let bytes = bytes_to_execute_command_impl(
+            "echo hi\nls\n",
+            ShellType::Bash,
+            /* bracketed */ false,
+            /* windows */ false,
+        );
+        assert_eq!(bytes, expected(ShellType::Bash, b"echo hi\nls\n"));
+    }
+
+    #[test]
+    fn posix_off_windows_preserves_lf_bracketed() {
+        let bytes = bytes_to_execute_command_impl(
+            "echo hi\nls",
+            ShellType::Fish,
+            /* bracketed */ true,
+            /* windows */ false,
+        );
+        assert_eq!(bytes, expected(ShellType::Fish, &bracketed(b"echo hi\nls")),);
+    }
+
+    #[test]
+    fn posix_off_windows_does_not_normalize_crlf() {
+        // Off Windows the command text is assumed to already use valid POSIX endings, so any bytes
+        // (including a stray CR) are passed through untouched rather than rewritten.
+        let bytes = bytes_to_execute_command_impl(
+            "echo hi\r\nls",
+            ShellType::Bash,
+            /* bracketed */ false,
+            /* windows */ false,
+        );
+        assert_eq!(bytes, expected(ShellType::Bash, b"echo hi\r\nls"));
+    }
+
+    // --- PowerShell: line feeds are always executed as carriage returns ----------------------
+
+    #[test]
+    fn powershell_converts_crlf_and_lf_to_cr_unbracketed() {
+        // CRLF and bare LF alike collapse to a single CR, independent of host platform.
+        for is_windows in [true, false] {
+            let bytes = bytes_to_execute_command_impl(
+                "echo hi\r\nls\npwd",
+                ShellType::PowerShell,
+                /* bracketed */ false,
+                is_windows,
+            );
+            assert_eq!(bytes, expected(ShellType::PowerShell, b"echo hi\rls\rpwd"));
+        }
+    }
+
+    #[test]
+    fn powershell_converts_line_endings_to_cr_bracketed() {
+        let bytes = bytes_to_execute_command_impl(
+            "echo hi\r\nls",
+            ShellType::PowerShell,
+            /* bracketed */ true,
+            /* windows */ true,
+        );
+        assert_eq!(
+            bytes,
+            expected(ShellType::PowerShell, &bracketed(b"echo hi\rls")),
+        );
+    }
+
+    // --- The normalization helper in isolation -----------------------------------------------
+
+    #[test]
+    fn normalize_command_line_endings_matrix() {
+        // POSIX + Windows: CRLF and lone CR become LF.
+        assert_eq!(
+            normalize_command_line_endings("a\r\nb\rc", ShellType::Bash, true),
+            "a\nb\nc",
+        );
+        // POSIX off Windows: untouched.
+        assert_eq!(
+            normalize_command_line_endings("a\r\nb", ShellType::Zsh, false),
+            "a\r\nb",
+        );
+        // PowerShell: CR-based execution regardless of platform.
+        assert_eq!(
+            normalize_command_line_endings("a\r\nb\nc", ShellType::PowerShell, false),
+            "a\rb\rc",
+        );
+    }
 }

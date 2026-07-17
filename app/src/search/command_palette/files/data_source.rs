@@ -145,6 +145,12 @@ impl FileDataSource {
 
             for chunk in contents.chunks(50) {
                 for item in chunk {
+                    // Never show directories -- there's no way to open them currently.
+                    // Skip before building a result so directories don't consume slots.
+                    if item.is_directory {
+                        continue;
+                    }
+
                     let mut file_ranking = if git_changed_files.contains(&item.path) {
                         FileRanking::ChangedInGit
                     } else {
@@ -310,3 +316,7 @@ impl FileDataSource {
 impl Entity for FileDataSource {
     type Event = ();
 }
+
+#[cfg(test)]
+#[path = "data_source_tests.rs"]
+mod tests;

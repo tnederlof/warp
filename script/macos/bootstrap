@@ -55,6 +55,9 @@ fi
 # Install a version of cargo-bundle that supports the --profile flag
 cargo install cargo-bundle --git=https://github.com/burtonageo/cargo-bundle --rev ae4c76e92c08774bf54ff077b1c52e3d1cd6c16d
 
+# Suppress Homebrew's install confirmation prompt for all brew operations.
+export HOMEBREW_NO_INTERACTIVE=1
+
 # Update brew
 brew update
 

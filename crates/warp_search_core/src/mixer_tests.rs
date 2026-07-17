@@ -427,6 +427,108 @@ fn test_initial_results_timeout_and_appends_late_async_results_without_reorderin
 }
 
 #[test]
+fn test_initial_results_timeout_keeps_high_scoring_late_async_result_at_low_priority_edge() {
+    // A late async result must land at the low-priority edge (after everything already emitted),
+    // even when it scores higher than the visible results. Otherwise a strong result arriving
+    // after the timeout would jump ahead of and displace results the user is already looking at
+    // (e.g. a command-history entry that was committed on the initial timeout).
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let mixer = app.add_model(|_| SearchMixer::<TestAction>::new());
+        mixer.update(&mut app, |mixer, ctx| {
+            // Two synchronous sources make up the initial, already-visible result set. The
+            // command-history entry sits in a higher priority tier so it commits as the most
+            // prominent visible result on the initial timeout.
+            mixer.add_sync_source(
+                StaticSyncSource {
+                    result: TestSearchItem {
+                        id: "actions".to_string(),
+                        priority_tier: 0,
+                        score: 5.0,
+                        dedup_key: None,
+                    },
+                },
+                [QueryFilter::Actions],
+            );
+            mixer.add_sync_source(
+                StaticSyncSource {
+                    result: TestSearchItem {
+                        id: "command_history".to_string(),
+                        priority_tier: 1,
+                        score: 100.0,
+                        dedup_key: None,
+                    },
+                },
+                [QueryFilter::Actions],
+            );
+            // A slow async source whose result scores higher than everything already visible.
+            // If it were merged by priority instead of appended, its low tier + high score would
+            // sort it ahead of the command-history entry and displace it.
+            mixer.add_async_source(
+                DelayedAsyncSource {
+                    delay: Duration::from_millis(700),
+                    result: TestSearchItem {
+                        id: "high_scoring_late".to_string(),
+                        priority_tier: 0,
+                        score: 9999.0,
+                        dedup_key: None,
+                    },
+                },
+                [QueryFilter::Actions],
+                AddAsyncSourceOptions {
+                    debounce_interval: None,
+                    run_in_zero_state: false,
+                    run_when_unfiltered: false,
+                },
+                ctx,
+            );
+            mixer.run_query(
+                Query {
+                    text: "a".to_string(),
+                    filters: HashSet::from([QueryFilter::Actions]),
+                },
+                ctx,
+            );
+        });
+
+        // After the initial timeout, only the synchronous results are visible, sorted normally.
+        Timer::after(Duration::from_millis(600)).await;
+
+        app.read(|app| {
+            let mixer = mixer.as_ref(app);
+            assert!(!mixer.is_loading());
+            assert!(mixer.initial_results_emitted);
+            assert_eq!(
+                mixer
+                    .results()
+                    .iter()
+                    .map(|result| result.accept_result().id)
+                    .collect::<Vec<_>>(),
+                vec!["actions", "command_history"]
+            );
+        });
+
+        // Once the high-scoring async source finishes, it is appended at the low-priority edge.
+        // The already-visible results keep their relative order and the command-history entry is
+        // not displaced, even though the late result outscores it.
+        Timer::after(Duration::from_millis(200)).await;
+
+        app.read(|app| {
+            let mixer = mixer.as_ref(app);
+            assert!(!mixer.is_loading());
+            assert_eq!(
+                mixer
+                    .results()
+                    .iter()
+                    .map(|result| result.accept_result().id)
+                    .collect::<Vec<_>>(),
+                vec!["actions", "command_history", "high_scoring_late"]
+            );
+        });
+    });
+}
+
+#[test]
 fn test_initial_results_commit_keeps_sorted_results_when_async_finishes_before_timeout() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);

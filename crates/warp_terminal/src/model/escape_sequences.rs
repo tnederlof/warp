@@ -243,7 +243,8 @@ impl<T: ModeProvider> ToEscapeSequence<T> for KeystrokeWithDetails<'_> {
         // NOTE: Order matters! We assume all fn keystrokes have been handled by the
         // time we reach meta_keystroke_to_escape_sequence.
         let keystroke = self.keystroke;
-        fn_keystroke_to_escape_sequence(keystroke, mode_provider)
+        backspace_keystroke_to_escape_sequence(keystroke)
+            .or_else(|| fn_keystroke_to_escape_sequence(keystroke, mode_provider))
             .or_else(|| keystroke_to_c0_control_code(keystroke, mode_provider))
             .or_else(|| cursor_movement_keystroke_to_escape_sequence(keystroke, mode_provider))
             .or_else(|| meta_keystroke_to_escape_sequence(keystroke, mode_provider))
@@ -369,6 +370,24 @@ impl ToModifierEscapeByte for Keystroke {
             } => Some(b'3'),
             _ => None,
         }
+    }
+}
+
+/// Returns DEL for Backspace with no modifier other than Shift.
+///
+/// Encoding this centrally avoids relying on platform-provided text, which can represent
+/// Shift-Backspace as a different control character. Other modifiers continue through the
+/// existing modifier-specific handlers.
+fn backspace_keystroke_to_escape_sequence(keystroke: &Keystroke) -> Option<Vec<u8>> {
+    if keystroke.key == "backspace"
+        && !keystroke.ctrl
+        && !keystroke.alt
+        && !keystroke.meta
+        && !keystroke.cmd
+    {
+        Some(vec![C0::DEL])
+    } else {
+        None
     }
 }
 

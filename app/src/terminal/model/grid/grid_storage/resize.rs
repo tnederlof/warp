@@ -355,6 +355,26 @@ impl GridStorage {
                             // it is explicit whitespace and need to wrap it like normal content.
                             Vec::new()
                         } else {
+                            // A no-reflow shrink truncates the cells past the new
+                            // width in place. If the truncation splits a wide
+                            // character pair — dropping the trailing spacer while
+                            // keeping the leading wide-char cell at the new right
+                            // boundary — the retained cell is left orphaned. Later
+                            // row iteration assumes a wide char is always followed
+                            // by its spacer and can panic on the invalid pair, so
+                            // clear only that cell here while preserving its
+                            // background styling. Reflow handles this case by
+                            // wrapping the complete wide character instead (see
+                            // below), so this is scoped to the no-reflow path.
+                            if !reflow
+                                && row.len() >= columns
+                                && row[columns - 1].flags().contains(Flags::WIDE_CHAR)
+                            {
+                                let mut cleared = Cell::default();
+                                cleared.bg = row[columns - 1].bg;
+                                row[columns - 1] = cleared;
+                            }
+
                             // Since it fits, just push the existing line without any reflow.
                             new_raw.push(row);
                             break;

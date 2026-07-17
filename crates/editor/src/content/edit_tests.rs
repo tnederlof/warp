@@ -1,6 +1,9 @@
 use std::path::Path;
+use std::time::Duration;
+use std::{fs, thread};
 
 use string_offset::CharOffset;
+use tempfile::tempdir;
 use warp_core::features::FeatureFlag;
 use warpui::assets::asset_cache::{AssetCache, AssetSource, AssetState};
 use warpui::fonts::{Properties, Style, Weight};
@@ -655,14 +658,109 @@ fn test_mermaid_block_skipped_when_render_disabled() {
 
 #[test]
 fn test_resolve_asset_source_relative_to_directory_uses_base_directory() {
-    let asset_source =
-        resolve_asset_source_relative_to_directory("diagram.png", Some(Path::new("/tmp/session")));
+    let directory = tempdir().expect("temporary directory should be created");
+    let initial = resolve_asset_source_relative_to_directory("diagram.png", Some(directory.path()));
+    let unchanged =
+        resolve_asset_source_relative_to_directory("diagram.png", Some(directory.path()));
+    assert_eq!(initial, unchanged);
 
-    match asset_source {
-        AssetSource::LocalFile { path } => {
-            assert_eq!(Path::new(&path), Path::new("/tmp/session/diagram.png"));
+    match initial {
+        AssetSource::LocalFile { path, cache_key } => {
+            assert_eq!(Path::new(&path), directory.path().join("diagram.png"));
+            assert_eq!(cache_key, None);
         }
         source => panic!("expected local file asset source, got {source:?}"),
+    }
+}
+
+#[test]
+fn remote_image_source_retains_url_identity() {
+    let source =
+        resolve_asset_source_relative_to_directory("https://example.com/diagram.png", None);
+
+    assert!(matches!(source, AssetSource::Async { .. }));
+    assert_eq!(
+        source,
+        asset_cache::url_source("https://example.com/diagram.png")
+    );
+}
+
+fn replace_file_with_new_modified_time(path: &Path, contents: &[u8]) {
+    let initial_modified = fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .expect("initial modification time should be available");
+
+    for _ in 0..200 {
+        thread::sleep(Duration::from_millis(10));
+        fs::write(path, contents).expect("replacement image should be written");
+        let refreshed_modified = fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .expect("replacement modification time should be available");
+        if refreshed_modified != initial_modified {
+            return;
+        }
+    }
+
+    panic!("replacement image modification time should change");
+}
+
+#[test]
+fn local_relative_image_source_identity_changes_with_file() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let image_path = directory.path().join("diagram.png");
+    fs::write(&image_path, b"initial image").expect("initial image should be written");
+
+    let initial = resolve_asset_source_relative_to_directory("diagram.png", Some(directory.path()));
+    let unchanged =
+        resolve_asset_source_relative_to_directory("diagram.png", Some(directory.path()));
+    assert_eq!(initial, unchanged);
+
+    replace_file_with_new_modified_time(&image_path, b"updated image");
+    let refreshed =
+        resolve_asset_source_relative_to_directory("diagram.png", Some(directory.path()));
+
+    assert_ne!(initial, refreshed);
+    match (&initial, &refreshed) {
+        (
+            AssetSource::LocalFile {
+                path: initial_path, ..
+            },
+            AssetSource::LocalFile {
+                path: refreshed_path,
+                ..
+            },
+        ) => assert_eq!(initial_path, refreshed_path),
+        sources => panic!("expected local file asset sources, got {sources:?}"),
+    }
+}
+
+#[test]
+fn local_absolute_image_source_identity_changes_with_file() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let image_path = directory.path().join("diagram.png");
+    fs::write(&image_path, b"initial image").expect("initial image should be written");
+    let source = image_path.to_string_lossy();
+
+    let initial = resolve_asset_source_relative_to_directory(&source, None);
+    let unchanged = resolve_asset_source_relative_to_directory(&source, None);
+    assert_eq!(initial, unchanged);
+
+    fs::write(&image_path, b"replacement image with different bytes")
+        .expect("replacement image should be written");
+    let refreshed = resolve_asset_source_relative_to_directory(&source, None);
+
+    assert_ne!(initial, refreshed);
+    match (&initial, &refreshed) {
+        (
+            AssetSource::LocalFile {
+                path: initial_path, ..
+            },
+            AssetSource::LocalFile {
+                path: refreshed_path,
+                ..
+            },
+        ) => assert_eq!(initial_path, refreshed_path),
+        sources => panic!("expected local file asset sources, got {sources:?}"),
     }
 }
 

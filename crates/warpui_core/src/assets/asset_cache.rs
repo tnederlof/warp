@@ -85,7 +85,12 @@ pub enum AssetSource {
         path: &'static str,
     },
     /// Accessible in the user's local filesystem at the provided path.
-    LocalFile { path: String },
+    LocalFile {
+        path: String,
+        /// An optional discriminator for callers that need to invalidate a cached file when its
+        /// contents change without changing its path.
+        cache_key: Option<String>,
+    },
     /// Image loaded directly with bytes
     Raw { id: String },
 }
@@ -321,7 +326,7 @@ impl AssetCache {
                     };
                     assets.insert(key.clone(), asset_state);
                 }
-                AssetSource::LocalFile { path } => {
+                AssetSource::LocalFile { path, .. } => {
                     assets.insert(key.clone(), AssetStateInternal::loading());
                     self.load_asynchronously::<T>(
                         source.clone(),

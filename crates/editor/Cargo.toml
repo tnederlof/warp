@@ -58,6 +58,7 @@ imara-diff = "0.2"
 rust-embed.workspace = true
 enclose = "1.1.8"
 env_logger.workspace = true
+tempfile.workspace = true
 sum_tree = { workspace = true, features = ["test-util"] }
 warp_core = { workspace = true, features = ["test-util"] }
 warpui = { workspace = true, features = ["test-util"] }

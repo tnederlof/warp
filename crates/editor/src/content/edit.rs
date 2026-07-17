@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use std::mem;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, time::UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use itertools::Itertools;
@@ -79,25 +81,40 @@ pub fn resolve_asset_source_relative_to_directory(
     if source.starts_with("http://") || source.starts_with("https://") {
         asset_cache::url_source(source)
     } else if source.starts_with("/") {
-        AssetSource::LocalFile {
-            path: source.to_string(),
-        }
+        local_file_asset_source(PathBuf::from(source))
     } else {
         let resolved_path = if let Some(base_directory) = base_directory {
             base_directory.join(source)
         } else {
             Path::new(source).to_path_buf()
         };
-
-        AssetSource::LocalFile {
-            path: match resolved_path.canonicalize() {
-                Ok(canon) => canon.to_string_lossy().to_string(),
-                Err(_) => resolved_path.to_string_lossy().to_string(),
-            },
-        }
+        local_file_asset_source(resolved_path.canonicalize().unwrap_or(resolved_path))
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn local_file_asset_source(path: PathBuf) -> AssetSource {
+    let cache_key = fs::metadata(&path).ok().map(|metadata| {
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok());
+        match modified {
+            Some(modified) => format!(
+                "{}:{}:{}",
+                metadata.len(),
+                modified.as_secs(),
+                modified.subsec_nanos()
+            ),
+            None => format!("{}:unknown", metadata.len()),
+        }
+    });
+
+    AssetSource::LocalFile {
+        path: path.to_string_lossy().to_string(),
+        cache_key,
+    }
+}
 fn resolve_asset_source(source: &str, base_path: Option<&Path>) -> AssetSource {
     let base_directory = base_path.map(|base| base.parent().unwrap_or(base));
     resolve_asset_source_relative_to_directory(source, base_directory)
@@ -113,6 +130,7 @@ pub fn resolve_asset_source_relative_to_directory(
     } else {
         AssetSource::LocalFile {
             path: source.to_string(),
+            cache_key: None,
         }
     }
 }

@@ -174,6 +174,60 @@ fn test_row_roundtrip_and_resize() {
 }
 
 #[test]
+fn test_resize_after_truncate_front_and_clear() {
+    let num_cols = 20;
+    let content = (0..80)
+        .map(|row| format!("{row:019}\n"))
+        .collect::<String>();
+    let rows = content.as_str().to_rows(num_cols);
+
+    let mut storage = FlatStorage::new(num_cols, Some(2), None);
+    storage.push_rows(&rows);
+    assert_eq!(storage.total_rows(), 2);
+    assert_eq!(storage.num_truncated_rows(), 78);
+
+    // Rebuilding a nonempty index should preserve its absolute content offset
+    // and rows after earlier rows were truncated from the front.
+    let first_content_offset = storage
+        .content_offset_at_point(Point::new(0, 0))
+        .expect("first retained row should have a content offset");
+    assert_ne!(first_content_offset, ByteOffset::zero());
+
+    storage.set_columns(num_cols - 1);
+
+    assert_eq!(
+        storage
+            .content_offset_at_point(Point::new(0, 0))
+            .expect("resized row should have a content offset"),
+        first_content_offset
+    );
+    let expected_rows = format!("{:019}\n{:019}\n", 78, 79);
+    let expected_rows = expected_rows.as_str().to_rows(num_cols - 1);
+    let actual_rows = storage
+        .rows_from(0)
+        .map(|row| row.as_ref().clone())
+        .collect_vec();
+    assert_rows_equal(&actual_rows, &expected_rows);
+
+    // Clearing and rebuilding an empty index must retain the absolute offset
+    // so later pushes and row iteration use the same coordinate space.
+    storage.clear();
+    assert_eq!(storage.total_rows(), 0);
+    assert_eq!(storage.num_truncated_rows(), 78);
+    storage.set_columns(num_cols - 2);
+
+    let rows_after_clear = "after clear\n".to_rows(num_cols - 2);
+    storage.push_rows(&rows_after_clear);
+    assert_eq!(storage.total_rows(), 1);
+    assert_eq!(storage.num_truncated_rows(), 78);
+    let actual_rows = storage
+        .rows_from(0)
+        .map(|row| row.as_ref().clone())
+        .collect_vec();
+    assert_rows_equal(&actual_rows, &rows_after_clear);
+}
+
+#[test]
 fn test_styling_change_within_trailing_empty_cells() {
     let num_cols = 5;
     let mut rows = "a\nb\n".to_rows(num_cols);

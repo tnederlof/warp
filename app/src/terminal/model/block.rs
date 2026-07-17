@@ -2219,6 +2219,26 @@ impl Block {
             .contents_to_string_force_full_grid_contents(false, None)
     }
 
+    /// Returns the text used when copying a block's command and output.
+    ///
+    /// When the block honors the user's custom prompt (PS1), the copied text
+    /// includes the visible left prompt, command, right prompt (when present),
+    /// and output in display order. This mirrors what the user sees, since the
+    /// custom prompt is part of the block's rendered content.
+    ///
+    /// When Warp's own prompt is used, the prompt is rendered separately (not
+    /// as part of the command content), so we retain the historical behavior of
+    /// copying only the command and output.
+    pub fn command_and_output_to_string(&self) -> String {
+        if self.honor_ps1() {
+            // Reuse the cross-grid ordering logic (lprompt -> command -> rprompt
+            // -> output) so the copied text matches the displayed order.
+            self.bounds_to_string(self.start_point(), self.end_point())
+        } else {
+            format!("{}\n{}", self.command_to_string(), self.output_to_string())
+        }
+    }
+
     pub fn output_with_secrets_unobfuscated(&self) -> String {
         self.output_grid()
             .contents_to_string_with_secrets_unobfuscated(false, None)

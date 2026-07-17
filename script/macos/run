@@ -21,13 +21,48 @@ cd "${REPO_ROOT}"
 : "${WARP_CHANNEL:?WARP_CHANNEL must be set (invoke via ./script/run)}"
 : "${FEATURES:?FEATURES must be set (invoke via ./script/run)}"
 
+# Resolve Cargo's actual target directory so the app bundle is located,
+# codesigned, and launched in the right place even when Cargo is configured to
+# use a shared or custom target directory (via CARGO_TARGET_DIR or a
+# `build.target-dir` entry in .cargo/config.toml). `cargo bundle` writes to the
+# same directory, so this keeps everything in sync. Fall back to the
+# repository-local `target` directory when cargo metadata is unavailable.
+resolve_target_dir() {
+    local dir
+    dir="$(cargo metadata --no-deps --format-version 1 2>/dev/null \
+        | python3 -c 'import json, sys
+try:
+    print(json.load(sys.stdin)["target_directory"])
+except Exception:
+    pass' 2>/dev/null)"
+    if [ -n "$dir" ]; then
+        printf '%s' "$dir"
+    else
+        printf '%s' "${REPO_ROOT}/target"
+    fi
+}
+TARGET_DIR="$(resolve_target_dir)"
+
+# Map a Cargo profile name to its output subdirectory under the target dir.
+# Cargo emits the `dev` profile under `debug`; all other profiles use their own
+# name.
+profile_dir_for() {
+    case "$1" in
+        dev) echo "debug" ;;
+        *) echo "$1" ;;
+    esac
+}
+
 if [ "$WARP_CHANNEL" = "local" ]; then
-    WARP_APP_PATH="target/debug/bundle/osx/WarpLocal.app"
+    WARP_APP_NAME="WarpLocal.app"
     WARP_SCHEME_NAME="warplocal"
 else
-    WARP_APP_PATH="target/debug/bundle/osx/WarpOss.app"
+    WARP_APP_NAME="WarpOss.app"
     WARP_SCHEME_NAME="warposs"
 fi
+# Cargo profile output subdirectory (debug/release/<named profile>); defaults to
+# the debug profile and is overridden by --release / --profile below.
+PROFILE_DIR="debug"
 DONT_OPEN=false
 # Launches the binary with "open", meaning the Warp process is
 # launched by the MacOS application launcher instead of a shell session.
@@ -58,23 +93,15 @@ while (( "$#" )); do
       shift
       ;;
     --release)
-      echo "Detected release build, pointing at release bundle under target/release/bundle"
-      if [ "$WARP_CHANNEL" = "local" ]; then
-          WARP_APP_PATH="target/release/bundle/osx/WarpLocal.app"
-      else
-          WARP_APP_PATH="target/release/bundle/osx/WarpOss.app"
-      fi
+      echo "Detected release build, pointing at release bundle under ${TARGET_DIR}/release/bundle"
+      PROFILE_DIR="release"
       PARAMS="$PARAMS $1"
       shift
       ;;
     --profile)
       PROFILE="$2"
       shift 2
-      if [ "$WARP_CHANNEL" = "local" ]; then
-          WARP_APP_PATH="target/${PROFILE}/bundle/osx/WarpLocal.app"
-      else
-          WARP_APP_PATH="target/${PROFILE}/bundle/osx/WarpOss.app"
-      fi
+      PROFILE_DIR="$(profile_dir_for "$PROFILE")"
       PARAMS="$PARAMS --profile $PROFILE"
       ;;
     --open_with_launchd)
@@ -91,6 +118,10 @@ while (( "$#" )); do
       ;;
   esac
 done
+
+# Assemble the bundle path from the resolved Cargo target directory, the
+# selected profile subdirectory, and the channel-specific app name.
+WARP_APP_PATH="${TARGET_DIR}/${PROFILE_DIR}/bundle/osx/${WARP_APP_NAME}"
 
 rm -rf "$WARP_APP_PATH"
 
@@ -134,7 +165,7 @@ codesign --force --deep --options runtime --sign "${SIGNING_CERT:--}" "$WARP_APP
 if [ "$DONT_OPEN" = false ] ; then
     if  [ "$OPEN_WITH_LAUNCHD" = true ]; then
         echo "Launching with MacOS application launcher"
-        PATH="" /usr/bin/open "./$WARP_APP_PATH"
+        PATH="" /usr/bin/open "$WARP_APP_PATH"
         if [ "$WARP_CHANNEL" = "local" ]; then
             LOG_FILE=~/Library/Logs/warp_local.log
         elif [ "$WARP_CHANNEL" = "oss" ]; then
@@ -145,7 +176,7 @@ if [ "$DONT_OPEN" = false ] ; then
         fi
         tail -F "$LOG_FILE"
     else
-        echo "Opening app at ./$WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME"
-        "./$WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME" "${WARP_ARGS[@]}"
+        echo "Opening app at $WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME"
+        "$WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME" "${WARP_ARGS[@]}"
     fi
 fi

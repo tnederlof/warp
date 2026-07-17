@@ -97,6 +97,9 @@ pub struct SearchMixer<T: Action + Clone> {
 
     /// Tracks whether the current query has emitted its initial set of visible results yet.
     initial_results_emitted: bool,
+
+    /// The number of late results at the low-priority edge of `results`.
+    late_results_count: usize,
 }
 
 impl<T: Action + Clone> Entity for SearchMixer<T> {
@@ -139,6 +142,7 @@ impl<T: Action + Clone> SearchMixer<T> {
             query_generation: 0,
             pending_results: None,
             initial_results_emitted: false,
+            late_results_count: 0,
         }
     }
 
@@ -158,6 +162,7 @@ impl<T: Action + Clone> SearchMixer<T> {
         self.pending_results = None;
         self.query.take();
         self.initial_results_emitted = false;
+        self.late_results_count = 0;
         ctx.emit(SearchMixerEvent::ResultsChanged);
     }
 
@@ -186,6 +191,7 @@ impl<T: Action + Clone> SearchMixer<T> {
         self.pending_results = None;
         self.query.take();
         self.initial_results_emitted = false;
+        self.late_results_count = 0;
         ctx.emit(SearchMixerEvent::ResultsChanged);
     }
 
@@ -255,13 +261,15 @@ impl<T: Action + Clone> SearchMixer<T> {
     ///
     /// Old results remain visible while new results are buffered. The visible result set is
     /// replaced atomically once all sources finish, or after [`INITIAL_RESULTS_TIMEOUT`] elapses.
-    /// Late-arriving async results are appended without reordering existing results.
+    /// Late-arriving async results are added at the low-priority edge without reordering existing
+    /// results.
     pub fn run_query(&mut self, query: Query, ctx: &mut ModelContext<Self>) {
         self.pending_results = Some(Vec::new());
         self.finished_sources.clear();
         self.query = Some(query.clone());
         self.query_generation = self.query_generation.wrapping_add(1);
         self.initial_results_emitted = false;
+        self.late_results_count = 0;
         let query = &query;
 
         // We want to run the queries in the order that the data sources were added.
@@ -470,14 +478,24 @@ impl<T: Action + Clone> SearchMixer<T> {
                         self.commit_pending_results_for_current_query(ctx);
                     }
                 } else if self.initial_results_emitted {
-                    let mut late_results = results_with_order;
-                    late_results.sort_by_key(|r| (r.priority_tier(), r.score(), r.source_order));
-
-                    self.results.extend(late_results);
-
+                    let existing_results_len = self.results.len();
+                    self.results.extend(results_with_order);
                     if matches!(self.dedupe_strategy, DedupeStrategy::HighestScore) {
                         self.results = dedupe_score(std::mem::take(&mut self.results));
                     }
+                    // Results are stored from lowest to highest priority. Preserve existing
+                    // initial results at the high-priority edge while keeping all late results
+                    // sorted at the low-priority edge. Dedupe runs first so a late duplicate can
+                    // replace an existing result without moving it.
+                    let new_late_results = self.results.split_off(existing_results_len);
+                    let new_late_results_count = new_late_results.len();
+                    self.results.splice(
+                        self.late_results_count..self.late_results_count,
+                        new_late_results,
+                    );
+                    self.late_results_count += new_late_results_count;
+                    self.results[..self.late_results_count]
+                        .sort_by_key(|r| (r.priority_tier(), r.score(), r.source_order));
 
                     ctx.emit(SearchMixerEvent::ResultsChanged);
                 } else {
@@ -507,6 +525,7 @@ impl<T: Action + Clone> SearchMixer<T> {
             return;
         };
         self.results = pending;
+        self.late_results_count = 0;
         self.sort_and_dedupe_results();
         ctx.emit(SearchMixerEvent::ResultsChanged);
     }

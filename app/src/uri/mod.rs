@@ -1241,8 +1241,12 @@ enum OpenFileAction {
 
 /// Pure routing decision for `open_file`. Extracted so it can be unit-tested without
 /// standing up a full `AppContext`.
-fn classify_open_file_action(path: &Path) -> OpenFileAction {
-    if is_markdown_file(path) {
+///
+/// Markdown files route to the rendered viewer (`Notebook`) only when the user's
+/// `prefer_markdown_viewer` preference is enabled. When it is disabled, Markdown falls
+/// through to the same editor / non-viewer path as any other file.
+fn classify_open_file_action(path: &Path, prefer_markdown_viewer: bool) -> OpenFileAction {
+    if prefer_markdown_viewer && is_markdown_file(path) {
         OpenFileAction::Notebook
     } else if is_runnable_shell_script(path) {
         OpenFileAction::ExecuteInSession
@@ -1261,17 +1265,21 @@ fn can_open_file_editor_path(path: &Path) -> bool {
 }
 
 /// Handle an incoming `file://` URL.
-/// * Markdown files are opened as notebook panes.
+/// * Markdown files are opened as notebook panes when the user's `prefer_markdown_viewer`
+///   preference is enabled; otherwise they follow the normal editor / file path.
 /// * For directories, open a new session at the directory path.
 /// * For other files, open a new session at the parent directory path, then possibly execute the
 ///   file.
 fn open_file(window_id: Option<WindowId>, path: PathBuf, ctx: &mut AppContext) {
+    use crate::util::file::external_editor::EditorSettings;
+
     let primary_window_and_view = window_id.and_then(|window_id| {
         ctx.root_view_id(window_id)
             .map(|view_id| (window_id, view_id))
     });
 
-    let action = classify_open_file_action(&path);
+    let prefer_markdown_viewer = *EditorSettings::as_ref(ctx).prefer_markdown_viewer;
+    let action = classify_open_file_action(&path, prefer_markdown_viewer);
 
     if action == OpenFileAction::Notebook {
         if let Some((primary_window_id, root_view_id)) = primary_window_and_view {
@@ -1290,7 +1298,6 @@ fn open_file(window_id: Option<WindowId>, path: PathBuf, ctx: &mut AppContext) {
         {
             use crate::code::editor_management::CodeSource;
             use crate::root_view::{open_new_with_workspace_source, NewWorkspaceSource};
-            use crate::util::file::external_editor::EditorSettings;
             use crate::util::openable_file_type::resolve_file_target_to_open_in_warp;
 
             // Open text/code files in Warp's code editor, respecting the user's layout preference.

@@ -145,6 +145,9 @@ impl FileDataSource {
 
             for chunk in contents.chunks(50) {
                 for item in chunk {
+                    if item.is_directory {
+                        continue;
+                    }
                     let mut file_ranking = if git_changed_files.contains(&item.path) {
                         FileRanking::ChangedInGit
                     } else {
@@ -310,3 +313,7 @@ impl FileDataSource {
 impl Entity for FileDataSource {
     type Event = ();
 }
+
+#[cfg(test)]
+#[path = "data_source_tests.rs"]
+mod tests;

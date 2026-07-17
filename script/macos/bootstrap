@@ -5,6 +5,11 @@
 
 set -e
 
+# Run Homebrew non-interactively so bootstrap never blocks on the install
+# confirmation prompt. Exporting this centrally means every current and future
+# `brew` invocation in this script inherits the setting.
+export NONINTERACTIVE=1
+
 . "$PWD/script/warp_sudo"
 
 DEVELOPER_DIR="$(xcode-select -p 2>/dev/null || true)"

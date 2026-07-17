@@ -1782,6 +1782,89 @@ fn test_parse_autolinks_with_emphasis() {
 }
 
 #[test]
+fn test_parse_autolink_bold_followed_by_punctuation() {
+    // A bold autolink followed by a period should keep its formatting: the URL
+    // excludes the trailing `.` and the closing `**`, and the period is emitted
+    // as plain text after the link.
+    assert_eq!(
+        parse_all("**https://example.com**.", parse_inline),
+        vec![
+            FormattedTextFragment {
+                text: "https://example.com".to_string(),
+                styles: FormattedTextStyles {
+                    weight: Some(CustomWeight::Bold),
+                    hyperlink: Some(Hyperlink::Url("https://example.com".to_string())),
+                    ..Default::default()
+                }
+            },
+            FormattedTextFragment::plain_text(".")
+        ]
+    );
+}
+
+#[test]
+fn test_parse_autolink_italic_followed_by_punctuation() {
+    // An italic autolink followed by `!` should keep its formatting; the URL
+    // excludes the trailing `!` and the closing `*`.
+    assert_eq!(
+        parse_all("*https://example.com*!", parse_inline),
+        vec![
+            FormattedTextFragment {
+                text: "https://example.com".to_string(),
+                styles: FormattedTextStyles {
+                    italic: true,
+                    hyperlink: Some(Hyperlink::Url("https://example.com".to_string())),
+                    ..Default::default()
+                }
+            },
+            FormattedTextFragment::plain_text("!")
+        ]
+    );
+}
+
+#[test]
+fn test_parse_autolink_sentence_final_punctuation() {
+    // A plain autolink at the end of a sentence should exclude the trailing
+    // period, which is rendered as plain text.
+    assert_eq!(
+        test_parse_markdown("Visit https://example.com."),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::plain_text("Visit "),
+            FormattedTextFragment::hyperlink("https://example.com", "https://example.com"),
+            FormattedTextFragment::plain_text("."),
+        ])]
+    );
+}
+
+#[test]
+fn test_parse_autolink_preserves_internal_punctuation() {
+    // Punctuation that is interior to the URL must be preserved, and a trailing
+    // `)` is kept when the parentheses are balanced.
+    assert_eq!(
+        test_parse_markdown("See https://en.wikipedia.org/wiki/Rust_(programming_language) now"),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::plain_text("See "),
+            FormattedTextFragment::hyperlink(
+                "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+                "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+            ),
+            FormattedTextFragment::plain_text(" now"),
+        ])]
+    );
+
+    // Interior sentence punctuation is untouched when the URL does not end in it.
+    assert_eq!(
+        test_parse_markdown("https://example.com/a.b,c:d/end"),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::hyperlink(
+                "https://example.com/a.b,c:d/end",
+                "https://example.com/a.b,c:d/end"
+            )
+        ])]
+    );
+}
+
+#[test]
 fn test_parse_escapes_inline() {
     assert_eq!(
         parse_all("\\*not emphasized*", parse_inline),

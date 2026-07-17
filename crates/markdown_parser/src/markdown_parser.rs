@@ -45,6 +45,19 @@ const INDENT_TAG_MAX_COUNT: usize = INDENT_MAX_LEVEL * NUM_SPACE_PER_INDENT_LEVE
 /// These are stripped from trailing URLs and used to detect valid autolink boundaries.
 const FORMATTING_DELIMITERS: &str = "*_~";
 
+/// Punctuation stripped from the end of automatically detected URLs.
+///
+/// Per the GFM autolinks extension, trailing sentence punctuation (`?`, `!`, `.`,
+/// `,`, `:`, `;`) and the formatting delimiters (`*`, `_`, `~`) are not considered
+/// part of an autolink, even though they may appear in its interior. Excluding the
+/// formatting delimiters lets surrounding bold/italic/strikethrough markup close
+/// correctly (e.g. `**https://example.com**.`), while the sentence punctuation is
+/// emitted as plain text after the link. Unmatched trailing `)` is handled
+/// separately by [`trim_trailing_url_punctuation`].
+///
+/// See https://github.github.com/gfm/#autolinks-extension-
+const TRAILING_URL_PUNCTUATION: &str = "?!.,:;*_~";
+
 /// Tracks indentation context during list parsing to enable relative indentation calculation.
 #[derive(Debug, Clone)]
 struct ListIndentationContext {
@@ -1843,26 +1856,61 @@ fn parse_url_prefix<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
     alt((tag("https://"), tag("http://"), tag("www.")))(input)
 }
 
+/// Returns the byte length of `url` after excluding trailing punctuation that,
+/// per the GFM autolinks extension, should not be considered part of an autolink.
+///
+/// Trailing sentence punctuation and formatting delimiters (see
+/// [`TRAILING_URL_PUNCTUATION`]) are stripped. A trailing `)` is kept when the
+/// parentheses in the URL are balanced (so links like
+/// `https://en.wikipedia.org/wiki/Foo_(bar)` stay intact) but treated as trailing
+/// punctuation when there are more closing than opening parens (so the `)` in
+/// `(https://example.com)` closes the surrounding text instead). Punctuation that
+/// is interior to the URL is always preserved.
+///
+/// See https://github.github.com/gfm/#autolinks-extension-
+fn trim_trailing_url_punctuation(url: &str) -> usize {
+    let mut end = url.len();
+    loop {
+        let before = end;
+
+        end = url[..end]
+            .trim_end_matches(|c| TRAILING_URL_PUNCTUATION.contains(c))
+            .len();
+
+        // An autolink that ends in ')' only keeps it when the parentheses are
+        // balanced; an unmatched trailing ')' is treated as sentence punctuation.
+        let trimmed = &url[..end];
+        if trimmed.ends_with(')') && trimmed.matches(')').count() > trimmed.matches('(').count() {
+            end -= 1;
+        }
+
+        // Repeat until stable so that, e.g., a trailing "):" is fully stripped.
+        if end == before {
+            break;
+        }
+    }
+    end
+}
+
 // This is NOT a great URL parser. For now, a URL is a string that
 // - starts with "https://" or "http://" or "www."
 // - has at least one alphanumeric char after the prefix
-// - does not include trailing formatting characters (*, _, ~)
+// - does not include trailing sentence punctuation or formatting characters
 // - backslash escapes are processed (e.g., `\.` → `.`)
 fn parse_url<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
     i: &'a str,
 ) -> IResult<&'a str, String, E> {
-    // TODO: Look into other autolink rules here: https://github.github.com/gfm/#autolinks-extension-
     let (_, raw_url) = recognize(tuple((
         parse_url_prefix,
         take_till1(|c: char| c.is_whitespace() || "[]<".find_token(c)),
     )))(i)?;
 
-    // Strip trailing formatting characters (*, _, ~) from the URL.
-    // Per GFM spec, autolinks should not include trailing punctuation that could be
-    // markdown formatting delimiters.
-    let trimmed_len = raw_url
-        .trim_end_matches(|c| FORMATTING_DELIMITERS.contains(c))
-        .len();
+    // Strip trailing sentence punctuation (`.`, `,`, `!`, ...) and formatting
+    // delimiters (`*`, `_`, `~`) from the URL, per the GFM autolinks extension.
+    // Keeping the delimiters out of the URL lets surrounding bold/italic/
+    // strikethrough markup close correctly, and the stripped characters remain in
+    // the input to be parsed as plain text or closing emphasis.
+    let trimmed_len = trim_trailing_url_punctuation(raw_url);
 
     // If we trimmed everything after the prefix, the URL is invalid
     let min_valid_len = match raw_url.find("://") {

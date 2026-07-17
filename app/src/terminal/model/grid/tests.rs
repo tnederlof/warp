@@ -1,11 +1,11 @@
 //! Tests for the Grid.
 
 use grid_handler::GridHandler;
-use warp_terminal::model::grid::cell;
+use warp_terminal::model::grid::{cell, FlatStorage};
 
 use super::*;
 use crate::features::FeatureFlag;
-use crate::terminal::model::ansi::Handler;
+use crate::terminal::model::ansi::{Color, Handler, NamedColor};
 use crate::terminal::model::cell::{Cell, Flags};
 use crate::terminal::model::grid::Dimensions;
 use crate::terminal::model::index::{Point, VisiblePoint, VisibleRow};
@@ -541,6 +541,71 @@ fn shrink_reflow_disabled() {
     assert_eq!(row.len(), 2);
     assert_eq!(row[0], cell('1'));
     assert_eq!(row[1], cell('2'));
+}
+
+#[test]
+fn shrink_no_reflow_clears_wide_char_split_at_boundary() {
+    let mut grid = GridStorage::new(1, 4, 0, ObfuscateSecrets::No);
+    let wide_char_bg = Color::Named(NamedColor::Red);
+
+    grid[0][0] = cell('a');
+    grid[0][1] = cell('界');
+    grid[0][1].bg = wide_char_bg;
+    grid[0][1].flags.insert(Flags::WIDE_CHAR);
+    grid[0][2].flags.insert(Flags::WIDE_CHAR_SPACER);
+    grid[0][3] = cell('b');
+
+    grid.resize(false, 1, 2, false);
+
+    assert_eq!(grid[0][0], cell('a'));
+    assert_eq!(grid[0][1], Cell::from(wide_char_bg));
+
+    // Materializing this row used to panic because the wide character no longer
+    // had room for its spacer.
+    let mut flat_storage = FlatStorage::new(2, None, None);
+    flat_storage.push_rows([&grid[0]]);
+    let row = flat_storage
+        .rows_from(0)
+        .next()
+        .expect("resized row should be iterable");
+    assert_eq!(row[0], cell('a'));
+    assert_eq!(row[1], Cell::from(wide_char_bg));
+
+    // Later resizes and writes should remain safe.
+    grid.resize(false, 1, 3, false);
+    grid[0][1] = cell('x');
+    assert_eq!(grid[0][1], cell('x'));
+}
+
+#[test]
+fn shrink_reflow_wraps_complete_wide_char_at_boundary() {
+    let mut grid = GridStorage::new(1, 4, 2, ObfuscateSecrets::No);
+    let wide_char_bg = Color::Named(NamedColor::Red);
+
+    grid[0][0] = cell('a');
+    grid[0][1] = cell('界');
+    grid[0][1].bg = wide_char_bg;
+    grid[0][1].flags.insert(Flags::WIDE_CHAR);
+    grid[0][2].flags.insert(Flags::WIDE_CHAR_SPACER);
+    grid[0][3] = cell('b');
+
+    grid.resize(true, 1, 2, false);
+
+    assert_eq!(grid.total_rows(), 3);
+    assert_eq!(grid[0][0], cell('a'));
+    assert!(grid[0][1].flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
+
+    assert_eq!(grid[1][0].c, '界');
+    assert_eq!(grid[1][0].bg, wide_char_bg);
+    assert!(grid[1][0].flags.contains(Flags::WIDE_CHAR));
+    assert!(grid[1][1].flags.contains(Flags::WIDE_CHAR_SPACER));
+
+    assert_eq!(grid[2][0], cell('b'));
+
+    // The complete wide character remains safe to materialize after reflow.
+    let mut flat_storage = FlatStorage::new(2, None, None);
+    flat_storage.push_rows((0..grid.total_rows()).map(|row| &grid[row]));
+    assert_eq!(flat_storage.rows_from(0).count(), 3);
 }
 
 #[test]

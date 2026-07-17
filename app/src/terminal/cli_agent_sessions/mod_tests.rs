@@ -486,6 +486,38 @@ fn stop_clears_permission_scoped_state() {
 }
 
 #[test]
+fn tool_complete_clears_permission_scoped_state() {
+    let mut session = blocked_claude_session_with_permission_state();
+    session.session_context.query = Some("existing prompt".to_owned());
+    session.session_context.response = Some("existing response".to_owned());
+
+    let event = CLIAgentEvent {
+        v: 1,
+        agent: CLIAgent::Claude,
+        event: CLIAgentEventType::ToolComplete,
+        session_id: Some("abc".to_owned()),
+        cwd: None,
+        project: None,
+        payload: CLIAgentEventPayload::default(),
+    };
+
+    session.apply_event(&event);
+
+    assert_eq!(session.session_context.summary, None);
+    assert_eq!(session.session_context.tool_name, None);
+    assert_eq!(session.session_context.tool_input_preview, None);
+    assert_eq!(
+        session.session_context.query.as_deref(),
+        Some("existing prompt"),
+    );
+    assert_eq!(
+        session.session_context.response.as_deref(),
+        Some("existing response"),
+    );
+    assert!(matches!(session.status, CLIAgentSessionStatus::InProgress));
+}
+
+#[test]
 fn permission_replied_clears_permission_scoped_state() {
     // When the user replies to a permission prompt the agent transitions back
     // to InProgress; the now-stale summary/tool fields must be cleared so they

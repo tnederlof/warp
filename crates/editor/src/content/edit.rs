@@ -79,9 +79,7 @@ pub fn resolve_asset_source_relative_to_directory(
     if source.starts_with("http://") || source.starts_with("https://") {
         asset_cache::url_source(source)
     } else if source.starts_with("/") {
-        AssetSource::LocalFile {
-            path: source.to_string(),
-        }
+        local_file_asset_source(source.to_string())
     } else {
         let resolved_path = if let Some(base_directory) = base_directory {
             base_directory.join(source)
@@ -89,13 +87,50 @@ pub fn resolve_asset_source_relative_to_directory(
             Path::new(source).to_path_buf()
         };
 
-        AssetSource::LocalFile {
-            path: match resolved_path.canonicalize() {
-                Ok(canon) => canon.to_string_lossy().to_string(),
-                Err(_) => resolved_path.to_string_lossy().to_string(),
-            },
-        }
+        let path = match resolved_path.canonicalize() {
+            Ok(canon) => canon.to_string_lossy().to_string(),
+            Err(_) => resolved_path.to_string_lossy().to_string(),
+        };
+        local_file_asset_source(path)
     }
+}
+
+/// Build a [`AssetSource::LocalFile`] whose cache identity reflects the current
+/// contents of the file at `path`.
+///
+/// Local images are cached (both in the asset cache and the rendered image
+/// cache) keyed by their [`AssetSource`]. Historically that key was the path
+/// alone, so replacing an image file at the same path kept serving the stale,
+/// previously cached bytes. We derive a lightweight content discriminator from
+/// the file's metadata (size + modified time) so that a modified file resolves
+/// to a distinct cache identity and gets reloaded. An unchanged file yields the
+/// same discriminator, preserving stable cache identity across re-renders.
+#[cfg(not(target_arch = "wasm32"))]
+fn local_file_asset_source(path: String) -> AssetSource {
+    let content_version = local_file_content_version(Path::new(&path));
+    AssetSource::LocalFile {
+        path,
+        content_version,
+    }
+}
+
+/// Derive a content discriminator for a local file from its metadata. Returns
+/// `None` when the file's metadata can't be read (e.g. the file doesn't exist),
+/// preserving the historical path-only cache identity in that case.
+#[cfg(not(target_arch = "wasm32"))]
+fn local_file_content_version(path: &Path) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let len = metadata.len();
+    let modified_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_nanos());
+
+    Some(match modified_nanos {
+        Some(nanos) => format!("{len}:{nanos}"),
+        None => format!("{len}"),
+    })
 }
 
 fn resolve_asset_source(source: &str, base_path: Option<&Path>) -> AssetSource {
@@ -111,9 +146,9 @@ pub fn resolve_asset_source_relative_to_directory(
     if source.starts_with("http://") || source.starts_with("https://") {
         asset_cache::url_source(source)
     } else {
-        AssetSource::LocalFile {
-            path: source.to_string(),
-        }
+        // Filesystem metadata isn't available on WASM targets, so fall back to
+        // the path-only cache identity.
+        AssetSource::local_file(source.to_string())
     }
 }
 

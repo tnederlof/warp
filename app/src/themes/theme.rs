@@ -446,9 +446,9 @@ impl InMemoryThemeOptions {
             terminal_colors,
             Some(Image {
                 // Note that, as an invariant, in-memory themes come from local files.
-                source: AssetSource::LocalFile {
-                    path: self.path().to_str().unwrap_or_default().to_owned(),
-                },
+                source: AssetSource::local_file(
+                    self.path().to_str().unwrap_or_default().to_owned(),
+                ),
                 opacity: 30,
             }),
             Some(self.name()),

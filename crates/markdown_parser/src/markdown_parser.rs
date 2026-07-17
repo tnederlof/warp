@@ -45,6 +45,9 @@ const INDENT_TAG_MAX_COUNT: usize = INDENT_MAX_LEVEL * NUM_SPACE_PER_INDENT_LEVE
 /// These are stripped from trailing URLs and used to detect valid autolink boundaries.
 const FORMATTING_DELIMITERS: &str = "*_~";
 
+/// Characters that should remain outside an autolink when they occur at the end of its raw text.
+const TRAILING_SENTENCE_PUNCTUATION: &str = ".,;:!?";
+
 /// Tracks indentation context during list parsing to enable relative indentation calculation.
 #[derive(Debug, Clone)]
 struct ListIndentationContext {
@@ -1846,7 +1849,7 @@ fn parse_url_prefix<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
 // This is NOT a great URL parser. For now, a URL is a string that
 // - starts with "https://" or "http://" or "www."
 // - has at least one alphanumeric char after the prefix
-// - does not include trailing formatting characters (*, _, ~)
+// - does not include unescaped trailing sentence punctuation or formatting delimiters
 // - backslash escapes are processed (e.g., `\.` → `.`)
 fn parse_url<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
     i: &'a str,
@@ -1857,12 +1860,22 @@ fn parse_url<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
         take_till1(|c: char| c.is_whitespace() || "[]<".find_token(c)),
     )))(i)?;
 
-    // Strip trailing formatting characters (*, _, ~) from the URL.
-    // Per GFM spec, autolinks should not include trailing punctuation that could be
-    // markdown formatting delimiters.
-    let trimmed_len = raw_url
-        .trim_end_matches(|c| FORMATTING_DELIMITERS.contains(c))
-        .len();
+    // Strip trailing sentence punctuation and formatting delimiters from the URL. Check whether
+    // each character is escaped so an explicitly escaped punctuation character remains in the URL.
+    let mut trimmed_len = raw_url.len();
+    while let Some((index, ch)) = raw_url[..trimmed_len].char_indices().next_back()
+        && (FORMATTING_DELIMITERS.contains(ch) || TRAILING_SENTENCE_PUNCTUATION.contains(ch))
+    {
+        let preceding_backslashes = raw_url[..index]
+            .chars()
+            .rev()
+            .take_while(|&preceding| preceding == '\\')
+            .count();
+        if preceding_backslashes % 2 == 1 {
+            break;
+        }
+        trimmed_len = index;
+    }
 
     // If we trimmed everything after the prefix, the URL is invalid
     let min_valid_len = match raw_url.find("://") {

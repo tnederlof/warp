@@ -323,7 +323,7 @@ impl LLMInfo {
 }
 
 /// The set of LLMs available for a feature.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AvailableLLMs {
     /// The Warp "default" LLM.
     default_id: LLMId,
@@ -331,6 +331,25 @@ pub struct AvailableLLMs {
 
     #[serde(default)]
     preferred_codex_model_id: Option<LLMId>,
+}
+
+impl<'de> Deserialize<'de> for AvailableLLMs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct WireAvailableLLMs {
+            default_id: LLMId,
+            choices: Vec<LLMInfo>,
+            #[serde(default)]
+            preferred_codex_model_id: Option<LLMId>,
+        }
+
+        let wire = WireAvailableLLMs::deserialize(deserializer)?;
+        Self::new(wire.default_id, wire.choices, wire.preferred_codex_model_id)
+            .map_err(de::Error::custom)
+    }
 }
 
 impl AvailableLLMs {

@@ -21,13 +21,24 @@ cd "${REPO_ROOT}"
 : "${WARP_CHANNEL:?WARP_CHANNEL must be set (invoke via ./script/run)}"
 : "${FEATURES:?FEATURES must be set (invoke via ./script/run)}"
 
+# Cargo metadata accounts for target directories configured outside this
+# checkout. Fall back to the repository-local target directory if unavailable.
+CARGO_TARGET_DIR_PATH="${REPO_ROOT}/target"
+if CARGO_METADATA="$(cargo metadata --no-deps --format-version 1 2>/dev/null)"; then
+    if METADATA_TARGET_DIR="$(jq -r '.target_directory // empty' <<< "$CARGO_METADATA" 2>/dev/null)" &&
+        [ -n "$METADATA_TARGET_DIR" ]; then
+        CARGO_TARGET_DIR_PATH="$METADATA_TARGET_DIR"
+    fi
+fi
+
 if [ "$WARP_CHANNEL" = "local" ]; then
-    WARP_APP_PATH="target/debug/bundle/osx/WarpLocal.app"
+    WARP_APP_NAME="WarpLocal"
     WARP_SCHEME_NAME="warplocal"
 else
-    WARP_APP_PATH="target/debug/bundle/osx/WarpOss.app"
+    WARP_APP_NAME="WarpOss"
     WARP_SCHEME_NAME="warposs"
 fi
+PROFILE_DIR="debug"
 DONT_OPEN=false
 # Launches the binary with "open", meaning the Warp process is
 # launched by the MacOS application launcher instead of a shell session.
@@ -58,22 +69,18 @@ while (( "$#" )); do
       shift
       ;;
     --release)
-      echo "Detected release build, pointing at release bundle under target/release/bundle"
-      if [ "$WARP_CHANNEL" = "local" ]; then
-          WARP_APP_PATH="target/release/bundle/osx/WarpLocal.app"
-      else
-          WARP_APP_PATH="target/release/bundle/osx/WarpOss.app"
-      fi
+      echo "Detected release build, pointing at release bundle under $CARGO_TARGET_DIR_PATH/release/bundle"
+      PROFILE_DIR="release"
       PARAMS="$PARAMS $1"
       shift
       ;;
     --profile)
       PROFILE="$2"
       shift 2
-      if [ "$WARP_CHANNEL" = "local" ]; then
-          WARP_APP_PATH="target/${PROFILE}/bundle/osx/WarpLocal.app"
+      if [ "$PROFILE" = "dev" ]; then
+          PROFILE_DIR="debug"
       else
-          WARP_APP_PATH="target/${PROFILE}/bundle/osx/WarpOss.app"
+          PROFILE_DIR="$PROFILE"
       fi
       PARAMS="$PARAMS --profile $PROFILE"
       ;;
@@ -92,6 +99,7 @@ while (( "$#" )); do
   esac
 done
 
+WARP_APP_PATH="${CARGO_TARGET_DIR_PATH}/${PROFILE_DIR}/bundle/osx/${WARP_APP_NAME}.app"
 rm -rf "$WARP_APP_PATH"
 
 pushd app > /dev/null
@@ -134,7 +142,7 @@ codesign --force --deep --options runtime --sign "${SIGNING_CERT:--}" "$WARP_APP
 if [ "$DONT_OPEN" = false ] ; then
     if  [ "$OPEN_WITH_LAUNCHD" = true ]; then
         echo "Launching with MacOS application launcher"
-        PATH="" /usr/bin/open "./$WARP_APP_PATH"
+        PATH="" /usr/bin/open "$WARP_APP_PATH"
         if [ "$WARP_CHANNEL" = "local" ]; then
             LOG_FILE=~/Library/Logs/warp_local.log
         elif [ "$WARP_CHANNEL" = "oss" ]; then
@@ -145,7 +153,7 @@ if [ "$DONT_OPEN" = false ] ; then
         fi
         tail -F "$LOG_FILE"
     else
-        echo "Opening app at ./$WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME"
-        "./$WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME" "${WARP_ARGS[@]}"
+        echo "Opening app at $WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME"
+        "$WARP_APP_PATH/Contents/MacOS/$WARP_BIN_NAME" "${WARP_ARGS[@]}"
     fi
 fi

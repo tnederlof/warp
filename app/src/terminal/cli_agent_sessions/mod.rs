@@ -182,6 +182,11 @@ impl CLIAgentSession {
                 if !matches!(self.status, CLIAgentSessionStatus::Blocked { .. }) {
                     return None;
                 }
+                // A blocked permission/question flow can resolve via a
+                // tool-complete event without a separate permission-replied
+                // event. Clear the permission-scoped state so the stale
+                // summary/tool metadata doesn't leak into later UI surfaces.
+                self.clear_permission_scoped_state();
                 CLIAgentSessionStatus::InProgress
             }
             CLIAgentEventType::Stop => {

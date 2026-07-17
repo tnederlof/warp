@@ -138,6 +138,55 @@ fn llm_info_round_trip_serializes_and_deserializes() {
     assert_eq!(info, round_tripped);
 }
 
+fn deserialize_available_llms(
+    default_id: &str,
+    choice_ids: &[&str],
+) -> serde_json::Result<AvailableLLMs> {
+    let choices = choice_ids
+        .iter()
+        .map(|id| {
+            serde_json::json!({
+                "display_name": id,
+                "id": id,
+                "usage_metadata": {
+                    "request_multiplier": 1,
+                    "credit_multiplier": null
+                },
+                "provider": "Unknown"
+            })
+        })
+        .collect::<Vec<_>>();
+
+    serde_json::from_value(serde_json::json!({
+        "default_id": default_id,
+        "choices": choices
+    }))
+}
+
+#[test]
+fn available_llms_falls_back_when_deserialized_default_is_missing() {
+    let available = deserialize_available_llms("missing", &["first", "second"])
+        .expect("should deserialize available LLMs");
+    assert_eq!(available.default_id.as_str(), "first");
+    assert_eq!(available.default_llm_info().id.as_str(), "first");
+}
+
+#[test]
+fn available_llms_preserves_valid_deserialized_default() {
+    let available = deserialize_available_llms("second", &["first", "second"])
+        .expect("should deserialize available LLMs");
+    assert_eq!(available.default_id.as_str(), "second");
+    assert_eq!(available.default_llm_info().id.as_str(), "second");
+}
+
+#[test]
+fn available_llms_preserves_empty_choice_invariant() {
+    let error = deserialize_available_llms("missing", &[])
+        .expect_err("should reject available LLMs with empty choices");
+
+    assert!(error.to_string().contains("empty`choices`"));
+}
+
 // -- build_custom_llm_infos / display label tests --
 
 fn endpoint(

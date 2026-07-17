@@ -26,6 +26,9 @@ struct MockHandler {
     d_proto_hooks: Vec<DProtoHook>,
     pluggable_notifications: Vec<(Option<String>, String)>,
     cwd_updates: Vec<String>,
+    iterm_image_started: bool,
+    iterm_image_data: Vec<u8>,
+    iterm_image_ended: bool,
 }
 
 impl Handler for MockHandler {
@@ -231,6 +234,20 @@ impl Handler for MockHandler {
     fn set_current_working_directory(&mut self, path: String) {
         self.cwd_updates.push(path);
     }
+    fn start_iterm_image_receiving(
+        &mut self,
+        _metadata: crate::terminal::model::iterm_image::ITermImageMetadata,
+    ) {
+        self.iterm_image_started = true;
+    }
+
+    fn on_iterm_image_data_received(&mut self, image_data: &[u8]) {
+        self.iterm_image_data.extend_from_slice(image_data);
+    }
+
+    fn end_iterm_image_receiving(&mut self) {
+        self.iterm_image_ended = true;
+    }
 
     fn set_keyboard_enhancement_flags(
         &mut self,
@@ -256,6 +273,9 @@ impl Default for MockHandler {
             d_proto_hooks: Vec::new(),
             pluggable_notifications: Vec::new(),
             cwd_updates: Vec::new(),
+            iterm_image_started: false,
+            iterm_image_data: Vec::new(),
+            iterm_image_ended: false,
         }
     }
 }
@@ -840,6 +860,35 @@ fn parse_osc9_numeric_subcommand_ignored() {
     }
 }
 
+#[test]
+fn parse_osc1337_without_second_parameter_bell_terminated_is_unhandled() {
+    let bytes: &[u8] = b"\x1b]1337\x07";
+    let (_, handler) = parse_bytes(bytes);
+
+    assert!(!handler.iterm_image_started);
+    assert!(handler.iterm_image_data.is_empty());
+    assert!(!handler.iterm_image_ended);
+}
+
+#[test]
+fn parse_osc1337_without_second_parameter_st_terminated_is_unhandled() {
+    let bytes: &[u8] = b"\x1b]1337\x1b\\";
+    let (_, handler) = parse_bytes(bytes);
+
+    assert!(!handler.iterm_image_started);
+    assert!(handler.iterm_image_data.is_empty());
+    assert!(!handler.iterm_image_ended);
+}
+
+#[test]
+fn parse_osc1337_file_sequence_is_handled() {
+    let bytes: &[u8] = b"\x1b]1337;File=inline=1:YWJj\x07";
+    let (_, handler) = parse_bytes(bytes);
+
+    assert!(handler.iterm_image_started);
+    assert_eq!(handler.iterm_image_data, b"YWJj");
+    assert!(handler.iterm_image_ended);
+}
 #[test]
 fn parse_osc777_notification() {
     let bytes: &[u8] = b"\x1b]777;notify;Build Complete;Your build has finished\x07";
